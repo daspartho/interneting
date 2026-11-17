@@ -528,77 +528,6 @@
     if (held) drawHeld() // what's framed may just have been cut
   }
 
-  // ------------------------------------------------ your copy of a page
-
-  // With the pencil in hand the page is paper you write on: its words can be
-  // retyped, struck out (⌘⇧X), marked (⌘⇧H), made into links of your own
-  // (⌘K: the canvas asks where to). What you change is your copy: each block
-  // you changed (a paragraph, a heading, an item…) is told to the canvas as
-  // it now is, by where it is in the page (`pathOf`), and put back each time
-  // the page loads (yours); the page on the web is as it was.
-  const BLOCK = /^(P|LI|H[1-6]|BLOCKQUOTE|PRE|TD|TH|DD|DT|FIGCAPTION|CAPTION|SUMMARY|LABEL)$/
-  const blockOf = node => {
-    for (let el = node.nodeType === 1 ? node : node.parentElement; el && el !== document.body; el = el.parentElement) if (BLOCK.test(el.tagName) || getComputedStyle(el).display === 'block') return el
-    return document.body
-  }
-  const pathOf = el => {
-    const path = []
-    for (; el && el !== document.body; el = el.parentElement) path.unshift([...el.parentElement.children].indexOf(el))
-    return path.join('.')
-  }
-  const atPath = path => (path ? path.split('.') : []).reduce((el, i) => el?.children[Number(i)], document.body)
-  let watching = null // the watch on what changes while the pencil is in hand
-  let keptRange = null
-  function writeOn(on) {
-    if (inner || !document.body) return
-    document.designMode = on ? 'on' : 'off'
-    if (!on) return watching?.disconnect(), (watching = null)
-    if (watching) return
-    const changed = new Set()
-    let telling = 0
-    watching = new MutationObserver(list => {
-      for (const m of list) if (!m.target.closest?.('[data-cb-ours]')) changed.add(blockOf(m.target))
-      clearTimeout(telling)
-      telling = setTimeout(() => {
-        const changes = {}
-        for (const el of changed) if (el.isConnected && el !== document.body) changes[pathOf(el)] = el.innerHTML // (never the whole page: what the canvas itself puts in it lands there)
-        changed.clear()
-        send('yours', { changes })
-      }, 400)
-    })
-    watching.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['style', 'href'] })
-  }
-  // the keys a pen has: ⌘⇧X strikes out, ⌘⇧H marks
-  addEventListener('keydown', e => {
-    if (document.designMode !== 'on' || !(e.metaKey || e.ctrlKey) || !e.shiftKey) return
-    if (e.code === 'KeyX') document.execCommand('strikeThrough')
-    else if (e.code === 'KeyH') document.execCommand('hiliteColor', false, 'rgba(255, 214, 0, 0.55)')
-    else return
-    e.preventDefault()
-    e.stopImmediatePropagation()
-  }, true)
-  // the words chosen, kept while the canvas asks where they link to (the keys go to it meanwhile)
-  addEventListener('selectionchange', () => {
-    const sel = getSelection()
-    if (document.designMode === 'on' && sel.rangeCount && !sel.isCollapsed) keptRange = sel.getRangeAt(0).cloneRange()
-  })
-  function linkWords(url) {
-    if (!keptRange) return
-    const sel = getSelection()
-    sel.removeAllRanges()
-    sel.addRange(keptRange)
-    document.execCommand('createLink', false, url)
-    keptRange = null
-  }
-  // your copy, put back
-  function yours(changes) {
-    if (inner) return
-    for (const [path, html] of Object.entries(changes || {})) {
-      const el = atPath(path)
-      if (el && el.innerHTML !== html) el.innerHTML = html
-    }
-  }
-
   // What a thing on the canvas came from. A link followed is tinted; hovered,
   // its tint deepens. A piece cut out leaves a cut line round where it was,
   // as on a pattern, always (one line round all of it, as it was cut, however
@@ -2214,9 +2143,6 @@
     } else if (d.type === 'flash') {
       flash(d.child, d.on)
     } else if (d.type === 'reveal') tracked.get(d.child)?.[0].scrollIntoView({ behavior: 'smooth', block: 'center' })
-    else if (d.type === 'write') writeOn(d.on)
-    else if (d.type === 'yours') yours(d.changes)
-    else if (d.type === 'link-words') linkWords(d.url)
     else if (d.type === 'clip-start') startClip(d.quiet)
     else if (d.type === 'clip-stop') stopClip()
     else if (d.type === 'snapshot') whenStill(ok => send('snapshot', ok ? snapshot() : { busy: true }))

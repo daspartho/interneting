@@ -2315,18 +2315,6 @@ function updateName(id) {
     v.address.replaceChildren(...addressParts(n.url))
     v.address.title = (() => { try { return decodeURI(n.url) } catch { return n.url } })() // (the whole of it, where one line can't hold it)
   }
-  // your copy: the head says so, and lets you look at the original and back
-  const changed = !!n.edits && Object.keys(n.edits).length > 0
-  if (changed && !v.copy) {
-    v.copy = el('button', 'copy')
-    v.copy.addEventListener('pointerdown', e => e.stopPropagation())
-    v.copy.addEventListener('click', e => (e.stopPropagation(), lookAt(id, !state.nodes[id].original)))
-    v.title.after(v.copy)
-  }
-  if (v.copy) {
-    v.copy.hidden = !changed
-    v.copy.textContent = n.original ? 'original · see yours' : 'yours · see original'
-  }
   // its title printed at its head, as a browser prints a page (its address until it says one)
   const title = n.title || addressOf(n.url)
   if (v.title.textContent !== title) v.title.textContent = title
@@ -2899,57 +2887,10 @@ function layBeside(parentId, d, at, id) {
 let cutting = false
 function cutWith(on) {
   cutting = on
-  if (on && writing) writeWith(false) // (one tool in hand)
   document.body.classList.toggle('clipping', on) // (its tool lit: style.css)
   for (const [id, v] of views) if (v.frame && v.docReady) post(id, { type: on ? 'clip-start' : 'clip-stop', quiet: true })
 }
 const startClip = () => cutWith(!cutting) // (as C)
-
-// ----------------------------------------------- your copy of a page
-// The pencil (W) is one tool, as the ✂ is: picked up, every page is paper you
-// write on (inject.js writeOn): retype its words, strike out (⌘⇧X), mark
-// (⌘⇧H), make a link of your own from words you chose (⌘K: to a page on the
-// canvas or an address). What you change is your copy of the page: kept with
-// it (n.edits: each block you changed, as it now is) and put back each time
-// it loads. Its head says so, and lets you look at the original (n.original)
-// and back. The page on the web is as it was.
-let writing = false
-function writeWith(on) {
-  writing = on
-  if (on && cutting) cutWith(false) // (one tool in hand)
-  document.body.classList.toggle('writing', on)
-  for (const [id, v] of views) if (v.frame && v.docReady) post(id, { type: 'write', on })
-}
-// what a page you changed is, as you made it (unless you are looking at the original)
-function putYoursBack(id) {
-  const n = state.nodes[id]
-  if (n?.edits && !n.original) post(id, { type: 'yours', changes: n.edits })
-}
-function lookAt(id, original) {
-  const n = state.nodes[id]
-  n.original = original || undefined
-  updateName(id)
-  save()
-  reload(id) // (as it is on the web, or as you made it)
-}
-// ⌘K in a page, words chosen: where they link to (the go box, choosing a place on
-// the canvas or typing an address); the link is put in your copy, and a line
-// goes from the page to that place, as a link you followed would, yours
-let linking = null // the page whose words are being linked
-function linkFrom(id) {
-  if (state.nodes[id]?.type !== 'page') return
-  linking = id
-  openBar()
-}
-function linkWords(id, url, toId) {
-  const n = state.nodes[id]
-  post(id, { type: 'link-words', url })
-  if (toId && toId !== id && !state.edges.some(e => (e.from === id && e.to === toId) || (e.from === toId && e.to === id))) {
-    addEdge({ from: id, to: toId, kind: 'link', url, fromUrl: n.url, joins: true, own: true })
-    commit({ kind: 'link', from: id, node: toId, url, own: true })
-  }
-  setTimeout(() => markTaken(id), 300) // (its line from where the words are)
-}
 
 // A note is put anywhere: the note picked up (the note below), the next click
 // puts it there, stuck to the page or piece under it (at that spot) or on the
@@ -3448,8 +3389,6 @@ function keyName(e) {
 const COMMANDS = {
   // the tools are a key each, as at a desk: C the ✂, N a note, / where to go
   c: { run: () => cutWith(!cutting) },
-  w: { run: () => writeWith(!writing) },
-  'mod+k': { typing: true, run: from => linkFrom(from || selected) },
   n: { run: () => placeNote(!placingNote) },
   '/': { run: () => openBar() },
   f: { run: from => { const id = pageNear(from); if (id) focusNode(id) } }, // read it (F again: back)
@@ -3546,7 +3485,7 @@ addEventListener('keydown', e => {
     return
   }
   if (e.key === 'Escape' && !document.querySelector('#keys').hidden) return showKeys(false)
-  if (e.key === 'Escape' && (cutting || placingNote || writing)) return cutWith(false), placeNote(false), writeWith(false) // a tool put down
+  if (e.key === 'Escape' && (cutting || placingNote)) return cutWith(false), placeNote(false) // a tool put down
   if (e.key === 'Escape' && linked) return getSelection().removeAllRanges()
 })
 
@@ -3603,7 +3542,6 @@ addEventListener('message', e => {
       setLoading(id, false)
       if (!v.docReady) {
         v.docReady = true
-        putYoursBack(id)
         teach('beside', '⌘-click opens without going · [ goes back')
         if (v.seek) post(id, { type: 'find', pattern: v.seek }) // words chosen in /, in place of where it was
         else if (v.restored && (n.sx || n.sy)) post(id, { type: 'scroll-to', x: n.sx || 0, y: n.sy || 0 })
@@ -3621,7 +3559,6 @@ addEventListener('message', e => {
     case 'hello': // a page starting is told the canvas's commands, which it hands over when pressed in it
       v.heard = v.listening = true
       if (cutting) post(id, { type: 'clip-start', quiet: true }) // (the ✂ in hand: this page shows what to cut too)
-      if (writing) post(id, { type: 'write', on: true }) // (the pencil in hand: this page is paper too)
       post(id, { type: 'keys', keys: PAGE_KEYS })
       if (id === focused) keysTo(id) // the page you're reading, arrived: the keys it was given while loading
       break
@@ -3671,12 +3608,6 @@ addEventListener('message', e => {
       select(d.child)
       reveal(d.child)
       pulse(d.child)
-      break
-    case 'yours':
-      if (!writing || n.original || !d.changes || typeof d.changes !== 'object') break
-      n.edits = { ...n.edits, ...Object.fromEntries(Object.entries(d.changes).filter(([k, html]) => /^[\d.]*$/.test(k) && typeof html === 'string')) }
-      updateName(id)
-      save()
       break
     case 'places': {
       // what a folder's page links to under it (a page tells only of its own
@@ -3923,8 +3854,6 @@ function go(text) {
 }
 function openBar() {
   bar.hidden = false
-  bar.classList.toggle('linking', !!linking)
-  input.placeholder = linking ? 'link these words to…' : 'go somewhere'
   bar.classList.toggle('home', !Object.keys(state.nodes).length)
   input.focus()
   input.select()
@@ -4007,13 +3936,11 @@ function showFinds() {
     if (!rows.has(key) || away(f.n) < away(rows.get(key).n)) rows.set(key, f)
   }
   finds = [...rows.values()].slice(0, 7).map(({ n, hit }) => ({ n, hit, go: () => (travel(n.id), hit && seek(n.id, typedIn(q))) }))
-  if (linking) finds = finds.filter(f => f.n.type === 'page' && f.n.id !== linking).map(f => ({ ...f, go: () => ((l => (closeBar(true), linkWords(l, f.n.url, f.n.id)))(linking)) }))
   const bang = bangOf(q)
   if (bang && !bangs) loadBangs().then(list => ((bangList = list), showFinds()))
   const known = bang && bangList[bang[1].toLowerCase()]
   const label = looksLikeUrl(q) ? `go to ${q}` : known ? (bang[2] ? `${known[1]}: “${bang[2]}”` : `go to ${known[1]}`) : `search “${q}”`
-  if (q && linking) finds.push({ web: true, go: () => (l => (closeBar(true), linkWords(l, toUrl(q))))(linking), label: looksLikeUrl(q) ? `link to ${q}` : `link to a search for “${q}”` })
-  else if (q) finds.push({ web: true, go: () => (bang && !bangs ? loadBangs().then(list => ((bangList = list), go(q))) : go(q)), label })
+  if (q) finds.push({ web: true, go: () => (bang && !bangs ? loadBangs().then(list => ((bangList = list), go(q))) : go(q)), label })
   list.replaceChildren(...finds.map((f, i) => {
     const row = el('button', 'find')
     if (f.web) row.append(el('span', 'glyph', looksLikeUrl(q) ? '↗' : '⌕'), el('span', 'name', f.label))
@@ -4072,7 +3999,6 @@ function seek(id, typed) {
 }
 function closeBar(force) {
   if (force || Object.keys(state.nodes).length) bar.hidden = true
-  if (bar.hidden) linking = null
 }
 function refreshChrome() {
   if (!Object.keys(state.nodes).length) openBar()

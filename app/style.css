@@ -353,7 +353,7 @@ body.overview .page .bar .address > .after-skip::before { content: '…/'; }
 #tools button { padding: 2px 0; border: 0; background: none; color: rgba(var(--warm), 0.62); font: 11px var(--mono); cursor: pointer; }
 #tools button:hover { color: rgb(var(--warm)); }
 #tools #help { font-weight: 500; }
-body.clipping #tools [data-key="c"], body.placing-note #tools [data-key="n"], body.writing #tools [data-key="w"] { color: #2b241c; text-decoration: underline; text-decoration-thickness: 1.5px; text-underline-offset: 3px; }
+body.clipping #tools [data-key="c"], body.placing-note #tools [data-key="n"] { color: #2b241c; text-decoration: underline; text-decoration-thickness: 1.5px; text-underline-offset: 3px; }
 #sound.off { text-decoration: line-through; text-decoration-thickness: 1px; } /* sounds off */
 /* a tool picked up (the ✂, a note to place): lit until it is put down */
 /* placing a note: wherever is pointed at takes it, pages too (the canvas, not the page, gets the click) */
@@ -422,6 +422,3 @@ body.addon #world, body.addon #tools, body.addon #bar { display: none; } /* the 
 .ghost:hover .slip { color: #2b241c; }
 
 /* your copy of a page: its head says so; a click shows the original, and back (app.js updateName) */
-.bar .copy { flex: none; padding: 0 5px; border: 0; border-radius: 3px; background: color-mix(in srgb, currentColor 14%, transparent); color: inherit; font: inherit; cursor: pointer; }
-.bar .copy:hover { background: color-mix(in srgb, currentColor 22%, transparent); }
-body.writing .page .body { cursor: text; }
