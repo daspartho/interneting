@@ -154,8 +154,9 @@ function hostOf(url) {
 }
 // A web address as a person would write it. On the small web the address is
 // the place (whose home, how it's arranged, where you are in it), so nothing is
-// dropped but the default https:// — http:// stays (it says something about
-// the site), and so do www., the path, the query and the fragment.
+// dropped but the default https:// and a last slash (neither names another
+// place) — http:// stays (it says something about the site), and so do www.,
+// the path, the query and the fragment.
 // A link's text directive (#:~:text=…, "scroll to these words") is an
 // instruction to the browser, not part of the address: it isn't shown.
 const hashShown = u => u.hash.replace(/:~:.*$/, '').replace(/^#$/, '')
@@ -166,15 +167,17 @@ function addressOf(url) {
     try {
       rest = decodeURI(rest)
     } catch {}
-    return (u.protocol === 'https:' ? '' : `${u.protocol}//`) + u.host + (rest === '/' ? '' : rest)
+    return (u.protocol === 'https:' ? '' : `${u.protocol}//`) + u.host + rest.replace(/\/$/, '') // (a last slash names no other place)
   } catch {
     return url || ''
   }
 }
-// The address in its levels (the site, then each folder; on the site's front
-// page, the domain it is within), with a chance to break after each slash, so
-// it wraps rather than being cut. Each level above the page itself is a way
-// up: it carries the address it stands for.
+// The address in its parts, as a file's path is: the site, then each folder,
+// then the page (on the site's front page, the domain it is within). Each part
+// above the page is a place to go to: it carries the address it stands for.
+// Each slash is the folder before it opened: pressed, it shows what else is
+// in there (showPlaces). A chance to break after each, so it wraps rather
+// than being cut.
 function addressParts(url) {
   let u
   try {
@@ -191,14 +194,19 @@ function addressParts(url) {
   }
   const tail = decode(u.search + hashShown(u))
   const scheme = u.protocol === 'https:' ? '' : `${u.protocol}//`
-  if (u.pathname === '/' && !tail) return [scheme, ...hostParts(u)]
+  const slash = dir => {
+    const sep = el('span', 'sep', '/')
+    sep.dataset.dir = dir
+    return sep
+  }
+  if (u.pathname === '/' && !tail) return [scheme, ...hostParts(u), slash(`${u.origin}/`)]
   const folders = u.pathname.split('/').slice(1)
   const levels = [scheme + u.host, ...folders.map(decode)]
   // the page itself: its last level (or the folder it is, for an address ending in /)
   const here = levels.at(-1) + tail ? levels.length - 1 : levels.length - 2
   return levels.flatMap((name, i) => {
     const last = i === levels.length - 1
-    const span = el('span', null, last ? name + tail : `${name}/`)
+    const span = el('span', 'part', last ? name + tail : name)
     const up = `${u.origin}/${folders.slice(0, i).join('/')}${i ? '/' : ''}`
     if (!last && !sameDoc(up, url)) {
       span.classList.add('up')
@@ -208,7 +216,7 @@ function addressParts(url) {
     span.classList.toggle('site', i === 0 && here > 0)
     span.classList.toggle('between', i > 0 && i < here)
     span.classList.toggle('after-skip', i === here && here > 1)
-    return last ? [span] : [span, el('wbr')]
+    return last ? (name ? [span] : []) : [span, ...(i < here ? [slash(up), el('wbr')] : [])] // (a slash ending the page's own address names no other place: not shown)
   })
 }
 const sameUrl = (a, b) => !!a && !!b && a.replace(/\/$/, '') === b.replace(/\/$/, '')
@@ -268,10 +276,10 @@ function domainAbove(hostname) {
 // (Only there: on its other pages the host is the way up to the front page.)
 function hostParts(u) {
   const above = domainAbove(u.hostname)
-  if (!above) return [u.host]
-  const span = el('span', 'up', above)
+  if (!above) return [el('span', 'part', u.host)]
+  const span = el('span', 'part up', above)
   span.dataset.url = `${u.protocol}//${above}/`
-  return [u.hostname.slice(0, -above.length), span, u.port ? `:${u.port}` : '']
+  return [el('span', 'part', u.hostname.slice(0, -above.length - 1)), '.', span, u.port ? `:${u.port}` : '']
 }
 const hostWritten = t => t.split(/[/:?#]/)[0]
 function toUrl(text) {
@@ -620,6 +628,7 @@ function applyCamera() {
   if (lastZ === null) settleZoom()
   if (cam.z !== lastZ) {
     lastZ = cam.z
+    if (document.body.classList.contains('overview') !== cam.z < OVERVIEW_Z) drawEdges() // (heads lay out otherwise far out: lines arrive where their addresses are)
     document.body.classList.toggle('overview', cam.z < OVERVIEW_Z)
   }
   save()
@@ -628,14 +637,10 @@ let lastGoodCam = { x: 0, y: 0, z: 1 }
 const toWorld = (sx, sy) => ({ x: (sx - cam.x) / cam.z, y: (sy - cam.y) / cam.z })
 const toScreen = (wx, wy) => ({ x: wx * cam.z + cam.x, y: wy * cam.z + cam.y })
 // A point inside a node's frame (page coordinates) on the canvas.
-// (a page's frame lies within its paper: PRINT.side in from its left edge)
 function frameToWorld(id, fx, fy) {
   const n = state.nodes[id]
-  return { x: n.x + fx + (n.type === 'page' ? PRINT.side : 0), y: n.y + fy }
+  return { x: n.x + fx, y: n.y + fy }
 }
-// A page's paper round the site printed on it, at its sides and foot (its
-// head is NAME; style.css --side)
-const PRINT = { side: 9 }
 
 function stopCamera() {
   cancelAnimationFrame(camAnim)
@@ -916,16 +921,13 @@ function around(id) {
 }
 
 // ------------------------------------------------------------------- layout
-// Things flow outward. A page opened from another goes on in the direction
-// the walk is heading (away from where that page itself came from), with a
-// clear line back to where it came from.
-
-// It is a workbench for internet paper: pages lie on it as sheets. A page
-// opened from another is laid down close beside it, by the line you were
-// reading, so the page you came from stays in the corner of your eye while
-// you read the new one (spotBeside); the desk makes room for it. What is
-// taken out of a page (a clip, an image, a quote) is laid close to it too.
-// Places that aren't opened from another keep their room apart.
+// Pages lie on the board as sheets. A page opened from another is laid down
+// in one of the four spaces right beside it, so each shows in the other's
+// margin while it is read (spotBeside); what is in the way makes room
+// (planner), and comes back when there is room again (gather). A page's
+// margin is for the pages it links, and only those (keepApart). What is
+// taken out of a page (a clip, an image, a quote) is laid close to it
+// (spotFrom). Places that aren't opened from another keep their room apart.
 // Every distance on the table is in squares of the mat (SQ: MAT_CM, a
 // centimetre at 100%, the grid you see), so they all fit together.
 const SQ = MAT_CM
@@ -949,7 +951,8 @@ const DESK = {
 const HAND = sq(1)
 const NEAR = DESK.gap / 4
 const ALONG = sq(8)
-const byHand = (most = HAND) => Math.round((Math.random() * 2 - 1) * most)
+let rand = Math.random // the hand's unsureness: one source, so a check can put a repeatable one in its place
+const byHand = (most = HAND) => Math.round((rand() * 2 - 1) * most)
 // Close by: within four squares, edge to edge. A page opened from another is
 // laid a square from it (and a pushed one not much further); one further off
 // than this was moved away on purpose.
@@ -1010,122 +1013,19 @@ function spotFrom(from, size, towardY, { gap = ROOM * 2, room = ROOM } = {}) {
 }
 // the page a page was opened from (by a link to it, not one joining it later)
 const openerOf = id => state.edges.find(e => e.to === id && e.kind === 'link' && !e.joins && state.nodes[e.from])?.from
+// whether two pages were opened from the same page: they lie round it, and meet at its corners
+const kin = (a, b) => (o => !!o && o === openerOf(b))(openerOf(a))
 // where a thing will be once `moved` (id -> { dx, dy }) has moved it
 const movedBy = (n, moved) => (m => (m ? { ...n, x: n.x + m.dx, y: n.y + m.dy } : n))(moved.get(n.id))
-// Making room for a new page beside `from`, as sheets are pushed aside on a
-// desk: whatever is in `space` moves. A page of the walk goes where placing
-// would put it now (a free space beside its page), if there is one; else it,
-// like anything else, moves `way` (one step along one axis: {x: ±1} or
-// {y: ±1}), just clear of it, and whatever it then lands on moves too, the
-// same way, and so on. Everything moves one way only, so it ends. A thing of
-// `from`'s walk takes with it what came from it (the pages it led on to,
-// pieces cut from them, notes stuck on them); a thing of another walk takes
-// its whole walk, so that walk keeps its shape. Pages of one walk keep a
-// desk's gap apart, walks keep a place's room apart (PLACE), pieces keep
-// theirs (ROOM). Nothing else moves. Returns how far each thing moves, or
-// null if that would move the way back (`from`, the pages it came from, and
-// notes stuck on them) or put something on `from` or in the space. (`skip`:
-// a thing to leave out, as the ghost a page opens out of.)
-function pushAside(space, from, way, skip) {
-  const walk = walkOf(from.id)
-  const back = new Set([from.id])
-  for (let at = from.id, e; (e = state.edges.find(e => e.to === at && state.nodes[e.from])) && !back.has(e.from); at = e.from) back.add(e.from)
-  const fixed = n => back.has(n.id) || (n.on && state.nodes[n.on] ? fixed(state.nodes[n.on]) : false)
-  const moved = new Map() // id -> { dx, dy }
-  const shown = n => movedBy(n, moved)
-  const things = Object.values(state.nodes).filter(n => n.id !== from.id && n.id !== skip && !n.unsure && !(n.on && !fixed(n))) // (a stuck note goes with what it is on; one loading unseen isn't there yet)
-  // which walk each thing is in (the space is in `from`'s), to keep the room between them
-  const walkOfThing = new Map()
-  const inWalk = id => walkOfThing.get(id) ?? (walkOf(id).forEach(o => walkOfThing.set(o, id)), id)
-  const room = (a, b) => (a.type !== 'page' || b.type !== 'page' ? ROOM : (a === space ? walk.has(b.id) : inWalk(a.id) === inWalk(b.id)) ? DESK.gap : PLACE.room)
-  const withIt = n => {
-    const group = new Set(walk.has(n.id) ? [n.id, ...onward(n.id, from.id)] : walkOf(n.id))
-    for (const o of group) for (const note of notesOn(o)) group.add(note.id)
-    return [...group].filter(o => o !== skip && !fixed(state.nodes[o]))
-  }
-  const hits = (box, n) => overlap(box, shown(n), room(box, n) / 2)
-  // a page of the walk that has to move goes where placing would put it now,
-  // if there is room beside its page: on nothing, not where the new page goes,
-  // not back where it was (what it, and what goes with it, would land on)
-  const replace = n => {
-    const pin = n.type === 'page' && walk.has(n.id) && state.nodes[openerOf(n.id)]
-    if (!pin) return null
-    const group = new Set(withIt(n))
-    const at = shown(n)
-    const fits = b => !overlap(b, space, DESK.gap / 2) && !overlap(b, at, 0) && [...group].every(g => {
-      const there = (o => ({ ...o, x: o.x + b.x - at.x, y: o.y + b.y - at.y }))(shown(state.nodes[g]))
-      return !things.some(q => !group.has(q.id) && overlap(there, shown(q), room(there, q) / 2)) && !overlap(there, from, DESK.gap / 2)
-    })
-    const to = bestBeside(pin, n, familyOf(pin.id, n.id), fits, moved)
-    return to && { dx: Math.round(to.x - at.x), dy: Math.round(to.y - at.y) }
-  }
-  // move `n`, and what goes with it: where placing would put it, if there is
-  // room; else just clear of `box`, by hand: across the way it goes, it lands
-  // up to half of ALONG nearer the page it was opened from, never further
-  // (whatever that lands on is pushed on in turn, so nothing ends up on anything)
-  const push = (n, box) => {
-    const placed = replace(n)
-    if (placed) return shift(n, placed.dx, placed.dy)
-    const at = shown(n)
-    const r = room(box, n)
-    const opener = n.type === 'page' && state.nodes[openerOf(n.id)]
-    const toward = (a, b) => (opener ? clamp((b - a) / (ALONG / 2), -1, 1) * Math.random() * (ALONG / 2) : 0) // (no further than level with it)
-    const off = way.x ? toward(centreOf(at).y, centreOf(shown(opener || n)).y) : toward(centreOf(at).x, centreOf(shown(opener || n)).x)
-    const dx = Math.round(way.x > 0 ? box.x + box.w + r - at.x : way.x < 0 ? box.x - r - (at.x + at.w) : off)
-    const dy = Math.round(way.y > 0 ? box.y + box.h + r + NAME - at.y : way.y < 0 ? box.y - NAME - r - (at.y + at.h) : off)
-    return shift(n, dx, dy)
-  }
-  // `n` and what goes with it, moved by dx, dy
-  const shift = (n, dx, dy) => {
-    const group = withIt(n)
-    for (const g of group) {
-      const m = moved.get(g) || { dx: 0, dy: 0 }
-      moved.set(g, { dx: m.dx + dx, dy: m.dy + dy })
-    }
-    return group
-  }
-  const queue = [] // things that moved, to see what they now land on
-  for (const n of things) {
-    if (!hits(space, n)) continue
-    if (fixed(n)) return null
-    queue.push(...push(n, space))
-  }
-  let steps = things.length * things.length // (each thing pushed on by each other at most)
-  while (queue.length) {
-    if (steps-- < 0) return null
-    const mover = state.nodes[queue.shift()]
-    const box = shown(mover)
-    for (const n of things) {
-      if (n.id === mover.id || !hits(box, n) || overlap(mover, n, room(mover, n) / 2)) continue // (only what it lands on in its way, not what it lay on already)
-      if (fixed(n)) return null
-      queue.push(...push(n, box))
-    }
-  }
-  if ([...moved.keys()].some(id => hits(from, state.nodes[id]) || hits(space, state.nodes[id]))) return null
-  return moved
-}
 // A page opened from another is set down right beside it, as a hand puts a
-// sheet down by the one being read: a desk's gap from it, to its right or
-// left, above or below it, never at a corner.
-// Which of the four (each where it exactly is): one with no page of the walk
-// in it, if any. Among those, the one that keeps its family tightest (cramp):
-// a walk is clusters within clusters, each page's pages round it, so a page
-// belongs with its family (the page it came from, that one's page, its
-// siblings), not with the rest of the walk. A hand's unsureness decides
-// between spaces about as good (WEIGH), so that no two walks turn alike.
-// Then it is set down there by hand (byHandBeside), always as far off as a
-// hand goes, and whatever it lands on (or, when all four have pages, whatever
-// is there) makes way (pushAside), whichever of the four ways is best: along
-// the page's edge, into a corner of it (that is how corners fill), or on away
-// from it; never onto it. The way that leaves the fewest pages apart from the page they were
-// opened from (they show in its margin), links of links counting less; then
-// the one that keeps families tightest, as placing does; then the one that
-// moves the fewest things. A page that has to move goes where placing would
-// put it now, if there is room (moving is placing again). Only where making way
-// would move the way back is it set down exactly; and only if none of the
-// four can be made room in at all does it go into the nearest free space to
-// the best of them (spotFree). Pieces of the walk, and other walks, in its
-// way make way the same way.
+// sheet down by the one being read: a desk's gap from it, in one of its four
+// spaces (to its right or left, below or above it), never at a corner and
+// never on its way back (the side facing the page it came from). Each page's
+// pages lie round it, so a walk is clusters within clusters: of spaces about
+// as good, the one that keeps its family tightest (cramp), a hand's
+// unsureness deciding between them (WEIGH), so that no two walks turn alike.
+// What is in its way makes way (planner), and comes back when there is room
+// again (gather).
 const WEIGH = {
   level: 0.5, // a page a step further down the walk counts half as much for staying beside its page
   unsure: 0.6, // a hand's unsureness: decides between spaces about as good, never against a page more of spread
@@ -1153,89 +1053,352 @@ function depthOf(id) {
   for (let o = openerOf(id), seen = new Set(); o && !seen.has(o); seen.add(o), o = openerOf(o)) d++
   return d
 }
-// Where placing puts something of `size` beside `pin` (as it will be once
-// `moved`): of the four spaces right beside it, those it fits in (`fits`),
-// each set down by hand (else exactly), the one that keeps its family
-// tightest, a hand's unsureness deciding between ones about as good. Null if
-// it fits in none.
-function bestBeside(pin, size, family, fits, moved = new Map()) {
-  const options = spacesBeside(movedBy(pin, moved), size)
-    .map(s => [byHandBeside(s.box, s, fits), s.box].find(fits))
-    .filter(Boolean)
-    .map(box => ({ box, w: cramp(box, family, moved) + Math.random() * WEIGH.unsure }))
-  return options.length ? options.reduce((a, b) => (b.w < a.w ? b : a)).box : null
+// The side of a page that faces the page (or slip) it was opened from, as
+// sideOf gives it: the way back. Its own pages never go there, whether or
+// not anything lies there now. (`moved`: where things will be.)
+function wayBack(page, moved = new Map()) {
+  const opener = state.nodes[openerOf(page.id)]
+  return opener ? sideOf(movedBy(page, moved), movedBy(opener, moved)) : null
 }
-// The four spaces right beside a page, for something of `size`: a desk's gap
-// from it, to its right and left (level with it), below and above (in its middle).
-function spacesBeside(from, size) {
+// The spaces right beside a page, for something of `size`: a desk's gap from
+// it, to its right and left (level with it), below and above (in its middle);
+// not the one on its way back (`back`).
+function spacesBeside(from, size, back) {
   const middle = from.x + Math.round((from.w - size.w) / 2)
   return [
     { i: 1, j: 0, x: from.x + from.w + DESK.gap, y: from.y },
     { i: -1, j: 0, x: from.x - DESK.gap - size.w, y: from.y },
     { i: 0, j: 1, x: middle, y: from.y + from.h + DESK.gap + NAME },
     { i: 0, j: -1, x: middle, y: from.y - DESK.gap - NAME - size.h },
-  ].map(s => ({ ...s, box: { type: 'page', x: s.x, y: s.y, w: size.w, h: size.h } }))
+  ].filter(s => !back || s.i !== back.x || s.j !== back.y).map(s => ({ ...s, box: { type: 'page', x: s.x, y: s.y, w: size.w, h: size.h } }))
 }
-function spotBeside(from, size) {
+// The side of `p` (as sideOf gives sides) whose space `q` lies in, or null:
+// level with it along more than a hand's reach (beside a slip, along all of
+// the shorter of the two), and nearer to it than its own depth.
+function spaceOf(p, q) {
+  if (overlap(p, q, 0)) return null
+  const level = (lap, a, b) => lap > ALONG || lap >= Math.min(a, b)
+  if (level(Math.min(p.y + p.h, q.y + q.h) - Math.max(p.y, q.y), p.h, q.h) && Math.max(p.x - (q.x + q.w), q.x - (p.x + p.w)) < q.w) return { x: q.x > p.x ? 1 : -1, y: 0 }
+  if (level(Math.min(p.x + p.w, q.x + q.w) - Math.max(p.x, q.x), p.w, q.w) && Math.max(p.y - NAME - (q.y + q.h), q.y - NAME - (p.y + p.h)) < q.h) return { x: 0, y: q.y > p.y ? 1 : -1 }
+  return null
+}
+const sameSide = (a, b) => !!a && !!b && a.x === b.x && a.y === b.y
+// the pages opened from a page (or slip)
+const pagesOf = id => state.edges.filter(e => e.from === id && e.kind === 'link' && !e.joins && state.nodes[e.to]?.type === 'page').map(e => state.nodes[e.to])
+// Setting a page down beside `from`, worked out on a plan before anything
+// moves: a plan (`m`: id -> { dx, dy }) is how far each thing will have
+// moved, and once made it is slid to (slide). The page set down (`n`) is a
+// new one (no id yet; opening one again out of its slip `skip`, the slip's
+// id), or one on the table, which takes with it what it leads on to. It is
+// linked to `from` (and to what its slip links) and kin to `from`'s pages;
+// everything else keeps apart as keepApart says. The way back never moves:
+// `from`, the pages it came from, notes stuck on them.
+function planner(from, skip) {
   const walk = walkOf(from.id)
-  const spaces = spacesBeside(from, size)
-  // a space is taken by a page of the walk (or what is left of one)
-  const sheets = [...walk].map(id => state.nodes[id]).filter(n => n.type === 'page' || n.type === 'ghost')
-  const taken = box => sheets.some(n => overlap(box, n, DESK.gap / 2))
-  // its family: `from`, the page `from` came from, and the pages opened from `from`
-  const family = familyOf(from.id)
-  const weight = box => cramp(box, family) + Math.random() * WEIGH.unsure
-  // how much less tight the families are once `moved`: the new page's, and each moved page's
-  const strain = (box, moved) => cramp(box, family, moved) + [...moved.keys()].map(id => state.nodes[id]).filter(n => n.type === 'page' && openerOf(n.id)).reduce((sum, n) => {
-    const kin = familyOf(openerOf(n.id), n.id)
-    return sum + cramp(movedBy(n, moved), kin, moved) - cramp(n, kin)
-  }, 0)
-  // the four, best first
-  const ranked = spaces.map(s => ({ s, box: s.box, free: !taken(s.box), w: weight(s.box) })).sort((a, b) => a.w - b.w)
-  // room made where it is set down: of the four ways (any that puts nothing on
-  // the page: pushAside), the one that leaves the fewest pages apart from the
-  // page they were opened from (they show in its margin while it is read:
-  // within LAID), a page a step further down the walk counting half as much
-  // (a link from a page has more right to lie by it than a link of a link);
-  // of those, the one that keeps families tightest, as placing does; then the
-  // one that moves the fewest things (none, where nothing is there)
-  const makeWay = o => {
-    const ways = [{ x: 1 }, { x: -1 }, { y: 1 }, { y: -1 }]
-    const parted = moved => [...moved.keys()].reduce((sum, id) => {
-      const n = state.nodes[id]
-      const by = state.nodes[openerOf(id)]
-      return sum + (n.type === 'page' && by && apart(movedBy(n, moved), movedBy(by, moved)) > Math.max(LAID, apart(n, by)) ? WEIGH.level ** depthOf(id) : 0)
-    }, 0)
-    const better = (a, b) => parted(a) - parted(b) || strain(o.box, a) - strain(o.box, b) || a.size - b.size
-    return ways.map(way => pushAside(o.box, from, way)).filter(Boolean).reduce((a, b) => (!a || better(b, a) < 0 ? b : a), null)
-  }
-  // free ones first, best first: set down by hand (the other way, if that
-  // lands on no page and this way would), and what is there makes way; set
-  // down exactly only where making way would move the way back
-  for (const o of [...ranked.filter(o => o.free), ...ranked.filter(o => !o.free)]) {
-    for (const box of [byHandBeside(o.box, o.s, b => !taken(b)), o.box]) {
-      const moved = makeWay({ ...o, box })
-      if (!moved) continue
-      slide(moved, 1)
-      return { x: box.x, y: box.y, ...size }
+  const back = new Set()
+  for (let id = from.id; id && !back.has(id); id = openerOf(id)) back.add(id)
+  for (const id of [...back]) for (const note of notesOn(id)) back.add(note.id)
+  // what is on the table (a stuck note goes with what it is on; a page loading unseen isn't there yet),
+  // furthest down its walk first: what a page leads on to gets out of the way before the page does
+  const things = Object.values(state.nodes).filter(n => !n.unsure && n.id !== skip && !(n.on && state.nodes[n.on] && !back.has(n.id))).map(n => ({ n, d: depthOf(n.id) })).sort((a, b) => b.d - a.d).map(t => t.n)
+  const isNew = n => n.id === skip
+  const table = tableNow()
+  const links = new Set([from.id, ...(skip ? linksOf(skip) : [])])
+  const keep = (a, b) => (!isNew(a) && !isNew(b) ? table(a, b) : (o => keepApart(a, b, links.has(o.id) || openerOf(o.id) === from.id, walk.has(o.id)))(isNew(a) ? b : a))
+  const at = (n, m) => movedBy(n, m)
+  // the plan with `group` moved on by `d`
+  const moving = (m, group, d) => {
+    const next = new Map(m)
+    for (const id of group) {
+      const was = next.get(id) || { dx: 0, dy: 0 }
+      next.set(id, { dx: was.dx + d.dx, dy: was.dy + d.dy })
     }
+    return next
   }
-  return spotFree(ranked[0].box.x, ranked[0].box.y, size, DESK.gap / 2) // (each of the four holds the way back)
+  // whether `box` is clear of everything (but the ids in `but`) and of the boxes in `solid`
+  const clear = (box, m, but, solid = []) => ![...things.filter(q => q.id !== box.id && !but.has(q.id)).map(q => at(q, m)), ...solid].some(q => q.id !== box.id && inWay(box, q, keep(box, q)))
+  // What moves with a thing: what it leads on to, with notes stuck on them;
+  // a thing of another walk takes its whole walk, so it keeps its shape.
+  // Null if that would move the way back.
+  const groupOf = n => {
+    const parent = openerOf(n.id) || state.edges.find(e => e.to === n.id && !e.joins && state.nodes[e.from])?.from
+    const group = new Set(walk.has(n.id) && parent ? [n.id, ...onward(n.id, parent)] : walkOf(n.id))
+    for (const id of [...group]) for (const note of notesOn(id)) group.add(note.id)
+    group.delete(skip)
+    return [...group].some(id => back.has(id)) ? null : group
+  }
+  // The way back kept, for a page moved in plan `m`: it does not lie in its
+  // page's space on that page's way back, and none of its own pages lies in
+  // its space on its own.
+  const onWayBack = (o, x, m) => (O => !!spaceOf(O, at(x, m)) && sameSide(sideOf(O, at(x, m)), wayBack(o, m)))(at(o, m))
+  const keepsWayBack = (n, m) => n.type !== 'page' || (!(o => o && onWayBack(o, n, m))(state.nodes[openerOf(n.id)]) && !pagesOf(n.id).some(c => onWayBack(n, c, m)))
+  // The spaces beside `o` for `n` (and `group`, what goes with it) as they
+  // will be in `m`, all but `o`'s way back, each where a hand sets `n` down
+  // in it; with `there` (the plan with it set down at a box, and where it and
+  // its group then lie) and `free` (whether all of them are clear there of
+  // everything else and of `solid`, and the way back is kept).
+  const spaces = (o, n, group, m, solid) => {
+    const N = isNew(n) ? n : at(n, m)
+    const there = b => {
+      const next = isNew(n) ? m : moving(m, group, { dx: b.x - N.x, dy: b.y - N.y })
+      return { m: next, boxes: isNew(n) ? [b] : [...group].map(id => at(state.nodes[id], next)) }
+    }
+    const free = b => (t => t.boxes.every(x => clear(x, t.m, group, solid)) && (isNew(n) || keepsWayBack(n, t.m)))(there(b))
+    return { there, free, options: spacesBeside(at(o, m), N, wayBack(o, m)).map(s => ({ ...s, box: { ...s.box, id: n.id } })).map(s => ({ s, hand: byHandBeside(s.box, s, free) })) }
+  }
+  // of boxes beside a page, the one that keeps `family` tightest, a hand's unsureness deciding between ones about as good
+  const tightest = (boxes, family, m) => boxes.map(box => ({ box, w: cramp(box, family, m) + rand() * WEIGH.unsure })).reduce((a, b) => (b.w < a.w ? b : a)).box
+  // A page that has lost its place goes to a free space beside its page
+  // (with `group`): the plan with it there, or null.
+  const placeAgain = (page, n, group, m, solid) => {
+    const { there, free, options } = spaces(page, n, group, m, solid)
+    const boxes = options.map(o => o.hand).filter(free)
+    return boxes.length ? there(tightest(boxes, familyOf(page.id, n.id), m)).m : null
+  }
+  // `n` (with `group`) moved out of the way of `mover`, in plan `m`, never
+  // into `solid` (what is set down, the way back), the mover or its own page,
+  // and keeping the way back. A page of the walk that can get clear within a
+  // hand's reach (ALONG), staying in the space of its page it is in, is
+  // nudged just clear, the shortest way: it keeps its place. One that can't
+  // has lost its place: it is placed again, in a free space beside its page;
+  // else it slides one way just clear: along its page's edge (into a
+  // corner), or on outward, by hand landing up to half of ALONG nearer level
+  // with its page. Anything else (a piece, another walk) goes just clear the
+  // shortest way. The plan with it moved, or null (also where a page would
+  // lose its place while `keepPlaces`).
+  const moveAway = (n, group, mover, m, solid, keepPlaces) => {
+    const N = at(n, m)
+    const set = keep(mover, n).set
+    const ways = [
+      { dx: mover.x + mover.w + set.x - N.x, dy: 0 },
+      { dx: mover.x - set.x - (N.x + N.w), dy: 0 },
+      { dx: 0, dy: mover.y + mover.h + set.y + NAME - N.y },
+      { dx: 0, dy: mover.y - NAME - set.y - (N.y + N.h) },
+    ].sort((a, b) => Math.abs(a.dx + a.dy) - Math.abs(b.dx + b.dy))
+    const page = n.type === 'page' && walk.has(n.id) && state.nodes[openerOf(n.id)]
+    const P = page && at(page, m)
+    const hard = [...solid, mover, ...(P ? [P] : [])]
+    const to = d => {
+      const next = moving(m, group, d)
+      const lands = [...group].map(id => at(state.nodes[id], next))
+      return lands.every(x => !hard.some(h => h.id !== x.id && inWay(x, h, keep(x, h)))) && keepsWayBack(n, next) ? next : null
+    }
+    if (!P) return ways.reduce((next, d) => next || to(d), null)
+    const side = spaceOf(P, N)
+    for (const d of ways.filter(d => Math.abs(d.dx + d.dy) <= ALONG)) {
+      const next = (!side || sameSide(spaceOf(P, { ...N, x: N.x + d.dx, y: N.y + d.dy }), side)) && to(d)
+      if (next) return next
+    }
+    if (keepPlaces) return null
+    const again = placeAgain(page, n, group, m, hard)
+    if (again) return again
+    const out = sideOf(P, N)
+    const toward = (a, b) => Math.round(clamp((b - a) / (ALONG / 2), -1, 1) * rand() * (ALONG / 2)) // (no further than level with it)
+    for (const d of ways) {
+      const way = { x: Math.sign(d.dx), y: Math.sign(d.dy) }
+      if (sameSide(way, { x: -out.x, y: -out.y })) continue // (never in toward its page)
+      const byHand = !sameSide(way, out) ? d : out.x ? { dx: d.dx, dy: toward(centreOf(N).y, centreOf(P).y) } : { dx: toward(centreOf(N).x, centreOf(P).x), dy: d.dy }
+      const next = to(byHand) || to(d)
+      if (next) return next
+    }
+    return null
+  }
+  // Making way for what is set down (`placing`: where each piece of it will
+  // lie; `still`: the ids of those already on the table) in plan `m`: each
+  // thing in its way moves (moveAway), and whatever that lands in the way of
+  // moves in turn. Nothing takes a space from anything, only free room, so it
+  // ends. The plan, or null if it would move the way back (or, while
+  // `keepPlaces`, put a page out of its place).
+  const makeWay = (placing, still, m, keepPlaces) => {
+    const solid = [...placing, ...[...back].map(id => state.nodes[id])]
+    const queue = placing.map(box => ({ box, with: still })) // what has moved, and what moved with it
+    const most = things.length * things.length // (each thing moved on by each other at most)
+    for (let k = 0; k < queue.length; k++) {
+      if (k > most) return null
+      const { box, id, with: group } = queue[k]
+      const mover = box || at(state.nodes[id], m)
+      for (const n of things) {
+        if (n.id === mover.id || group.has(n.id) || still.has(n.id) || !inWay(mover, at(n, m), keep(mover, n))) continue
+        const moves = !back.has(n.id) && groupOf(n)
+        if (!moves || moves.has(mover.id)) return null
+        m = moveAway(n, moves, mover, m, solid, keepPlaces)
+        if (!m) return null
+        for (const id of moves) queue.push({ id, with: moves })
+      }
+    }
+    return m
+  }
+  // How many pages plan `next` parts from their page (in one of its spaces
+  // in `m`, in none in `next`), a page a step further down the walk counting
+  // half as much; and how much less tight it leaves families: the page set
+  // down's, and each moved page's. (`but`: ids not counted.)
+  const parted = (next, m, but) => [...next.keys()].reduce((sum, id) => {
+    const n = state.nodes[id]
+    const o = state.nodes[openerOf(id)]
+    return sum + (!but.has(id) && n.type === 'page' && o && spaceOf(at(o, m), at(n, m)) && !spaceOf(at(o, next), at(n, next)) ? WEIGH.level ** depthOf(id) : 0)
+  }, 0)
+  const strain = (box, family, next, m, but) => cramp(box, family, next) + [...next.keys()].filter(id => !but.has(id) && state.nodes[id].type === 'page' && openerOf(id)).reduce((sum, id) => {
+    const kin = familyOf(openerOf(id), id)
+    return sum + cramp(at(state.nodes[id], next), kin, next) - cramp(at(state.nodes[id], m), kin, m)
+  }, 0)
+  // Where `n` goes beside `from` in plan `m`, of its spaces of the classes
+  // up to `most`: 1 free (a hand's place along it clear of everything), 2
+  // open (no page linked to `from` lies in it: what is in the way is only
+  // margins, or pages not linked to it), 3 held (one does). The lowest class
+  // there is. A free space: the one that keeps its family tightest. An open
+  // or held one: set down by hand where making way moves nothing out of its
+  // place, if it can be, else where it is clear of the way back, and way
+  // made; of those spaces the one that parts the fewest pages from their
+  // page, then keeps families tightest, then moves the fewest things.
+  // { box, m } or null.
+  const setBeside = (n, m, most) => {
+    const group = isNew(n) ? new Set() : groupOf(n)
+    if (!group) return null
+    const family = familyOf(from.id, n.id)
+    const { there, free, options } = spaces(from, n, group, m, [])
+    const clearOnes = options.map(o => o.hand).filter(free)
+    if (clearOnes.length) return (box => ({ box, m: there(box).m }))(tightest(clearOnes, family, m))
+    const O = at(from, m)
+    const linked = linksOf(from.id)
+    const held = s => things.some(q => q.type === 'page' && linked.has(q.id) && !group.has(q.id) && sameSide(spaceOf(O, at(q, m)), { x: s.i, y: s.j }))
+    const made = (b, keepPlaces) => (t => (isNew(n) || keepsWayBack(n, t.m)) && (next => next && { m: next, box: b })(makeWay(t.boxes, group, t.m, keepPlaces)))(there(b))
+    const offBack = b => there(b).boxes.every(x => ![...back].some(id => inWay(x, state.nodes[id], keep(x, state.nodes[id]))))
+    const firstMade = s => made(byHandBeside(s.box, s, b => !!made(b, true)), true) || made(byHandBeside(s.box, s, offBack), false)
+    const moves = next => [...next].filter(([id, d]) => !group.has(id) && !(was => was && was.dx === d.dx && was.dy === d.dy)(m.get(id))).length
+    for (const cls of [2, 3].filter(c => c <= most)) {
+      const ways = options.filter(o => held(o.s) === (cls === 3)).map(o => firstMade(o.s)).filter(Boolean)
+      if (!ways.length) continue
+      const best = ways
+        .map(w => ({ w, parted: parted(w.m, m, group), tight: strain(w.box, family, w.m, m, group) + rand() * WEIGH.unsure, moves: moves(w.m) }))
+        .reduce((a, b) => ((b.parted - a.parted || b.tight - a.tight || b.moves - a.moves) < 0 ? b : a))
+      return { box: best.w.box, m: best.w.m }
+    }
+    return null
+  }
+  // A page out of its page's spaces (`from`'s) takes a free or an
+  // open one, as a newly opened page would, with what it leads on to; else it
+  // comes in toward `from` as far as it can while clear (all the way, else
+  // three quarters, half, a quarter). One in a space is left where it is
+  // (beside a slip, which holds no room, that is as near as a hand puts it),
+  // unless what has changed round it leaves it out of place there: one of
+  // its own pages on its way back (a page closed between them turns that
+  // toward its slip), or it in something's way (a page opened again out of
+  // its slip leaves the pages either side of it no longer linked).
+  // The plan with it moved.
+  const gatherIn = (p, m) => {
+    const P = at(p, m)
+    const O = at(from, m)
+    const want = DESK.gap + NEAR * 2 // (as near as a hand puts it)
+    const ex = Math.max(0, P.x - (O.x + O.w) - want) - Math.max(0, O.x - (P.x + P.w) - want)
+    const ey = Math.max(0, P.y - NAME - (O.y + O.h) - want) - Math.max(0, O.y - NAME - (P.y + P.h) - want)
+    if ((from.type === 'page' ? spaceOf(O, P) : !ex && !ey) && keepsWayBack(p, m) && clear(P, m, new Set())) return m
+    const put = setBeside(p, m, 2)
+    if (put) return put.m
+    const group = groupOf(p)
+    for (const f of [1, 0.75, 0.5, 0.25]) {
+      const next = group && (ex || ey) && moving(m, group, { dx: -Math.round(ex * f), dy: -Math.round(ey * f) })
+      if (next && [...group].every(id => clear(at(state.nodes[id], next), next, group)) && keepsWayBack(p, next)) return next
+    }
+    return m
+  }
+  return { setBeside, makeWay, gatherIn }
+}
+// Where a new page of `size` goes beside `from`: what is in the way slides
+// aside (pushed by hand, a little further than it must). Only if no space
+// beside it can be made room in at all, the nearest free spot to the first
+// (each of them holds the way back: clear of every margin).
+function spotBeside(from, size) {
+  const put = planner(from).setBeside({ type: 'page', x: from.x, y: from.y, ...size }, new Map(), 3)
+  if (!put) return (s => spotFree(s.x, s.y, size, MARGIN.bottom))(spacesBeside(from, size, wayBack(from))[0])
+  slide(put.m, 1)
+  return { x: put.box.x, y: put.box.y, ...size }
 }
 // Set down by hand in a space beside a page: anywhere up to ALONG along the
 // page's edge, a pixel or two nearer or further (NEAR). Where that would land
-// on something (`fits` says not), as far the other way, if that doesn't; else
-// as far as it was, and what is there makes way.
+// in something's way (`fits` says not), as far the other way, if that is
+// clear; else slid along the edge from where it was aimed to the nearest
+// place that is (a quarter square at a time, never past ALONG); else where
+// it was aimed, and what is there makes way.
 function byHandBeside(box, s, fits) {
   const along = s.i ? 'y' : 'x'
   const across = s.i ? 'x' : 'y'
   const shift = byHand(ALONG)
   const near = byHand(NEAR)
-  const at = k => ({ ...box, [along]: box[along] + shift * k, [across]: box[across] + near })
-  return fits(at(1)) || !fits(at(-1)) ? at(1) : at(-1)
+  const at = k => ({ ...box, [along]: box[along] + k, [across]: box[across] + near })
+  const step = HAND / 4
+  const slid = Array.from({ length: (2 * ALONG) / step + 1 }, (_, i) => -ALONG + i * step).sort((a, b) => Math.abs(a - shift) - Math.abs(b - shift))
+  return at([shift, -shift, ...slid].find(k => fits(at(k))) ?? shift)
 }
-const roomBetween = (a, b, room) => (a.type === 'page' && b.type === 'page' ? room : ROOM) // places keep apart; pieces sit close
-const overlap = (a, b, r) => a.x < b.x + b.w + r && a.x + a.w + r > b.x && a.y - NAME < b.y + b.h + r && a.y + a.h + r > b.y - NAME
+// Whether two things lie nearer than `r`, edge to edge, their names counted
+// (`r`: one distance, or one across and one down).
+function overlap(a, b, r) {
+  const x = r.x ?? r
+  const y = r.y ?? r
+  return a.x < b.x + b.w + x && a.x + a.w + x > b.x && a.y - NAME < b.y + b.h + y && a.y + a.h + y > b.y - NAME
+}
+// A page's margin (what shows round it while it is read) is for the pages it
+// links: the page it was opened from, the pages it opened, a page that linked
+// to it later or it to them. Through a slip they count as linked still: a slip
+// holds no room, so the pages either side of it are what the page was linked to.
+function linksOf(id) {
+  const links = new Set()
+  const through = new Set([id])
+  for (const at of through) {
+    for (const e of state.edges) {
+      const o = e.from === at ? e.to : e.to === at ? e.from : null
+      if (!o || through.has(o) || !state.nodes[o]) continue
+      if (state.nodes[o].type === 'ghost') through.add(o)
+      else links.add(o)
+    }
+  }
+  return links
+}
+// How two things keep apart on the table, edge to edge, across and down: how
+// far one is set from the other when it has to move (`set`), and how near it
+// may lie before it is in the other's way (`near`). Pieces, slips and notes
+// keep a piece's room (ROOM), walks a place's room (PLACE), pages `linked` a
+// desk's gap, and so do pages opened from the same page (callers count them
+// as linked: they lie round their page and meet at its corners, each set
+// down by hand, so a margin between them would leave no room in the space
+// between two of them); all of those are set down by hand, a little nearer
+// or further, so a thing is in the way only within half of it. Other pages
+// of one walk (`walked`) keep out of each other's margin altogether, so a
+// page's margin shows the pages it links and only those: a margin's side
+// across, its foot down (the most it is either way: below a page the name
+// of the page there shows too). A margin is the four bands beside a page,
+// where the pages it links lie; its corners are no one's (round a page, the
+// pages beside it meet there).
+// (Pages of other walks are never linked: they keep out of each other's
+// margins too, and keep a place's room as well.)
+function keepApart(a, b, linked, walked) {
+  const margin = { x: MARGIN.side, y: MARGIN.bottom }
+  if (a.type === 'page' && b.type === 'page' && !linked) {
+    if (walked) return { set: margin, near: 0, bands: margin }
+    return { set: { x: Math.max(PLACE.room, margin.x), y: Math.max(PLACE.room, margin.y) }, near: PLACE.room / 2, bands: margin }
+  }
+  const r = a.type !== 'page' || b.type !== 'page' ? ROOM : DESK.gap
+  return { set: { x: r, y: r }, near: r / 2 }
+}
+// Whether one thing is in another's way, as keepApart (`k`) says: too near
+// (`near`, all round), or in its margin (`bands`, beside it)
+const inWay = (a, b, k) => overlap(a, b, k.near) || (!!k.bands && beside(a, b, k.bands))
+// Whether two things lie within `r` of each other beside each other: level
+// with each other and nearer than r.x across, or one above the other and
+// nearer than r.y down (on each other, too); not corner to corner.
+function beside(a, b, r) {
+  const across = a.x < b.x + b.w && b.x < a.x + a.w
+  const level = a.y - NAME < b.y + b.h && b.y - NAME < a.y + a.h
+  return (across && overlap(a, b, { x: 0, y: r.y })) || (level && overlap(a, b, { x: r.x, y: 0 }))
+}
+// keepApart for things on the table as it is now, the walks and links each
+// worked out once (things are asked about many times while they are placed)
+function tableNow() {
+  const walks = new Map()
+  const links = new Map()
+  const walkKey = id => walks.get(id) ?? (walkOf(id).forEach(o => walks.set(o, id)), id)
+  const linksAt = id => links.get(id) ?? links.set(id, linksOf(id)).get(id)
+  return (a, b) => keepApart(a, b, linksAt(a.id).has(b.id) || kin(a.id, b.id), walkKey(a.id) === walkKey(b.id))
+}
 // Everything connected to a thing: its walk (both ways along every line) and the notes stuck on it
 // (without `skip`: as it will be once that is gone).
 function walkOf(id, skip) {
@@ -1258,19 +1421,24 @@ function walkOf(id, skip) {
 function give(d, hand) {
   const len = Math.hypot(d.dx, d.dy)
   if (!len) return { dx: 0, dy: 0 }
-  const along = hand * Math.random() * Math.min(HAND / 4, len / 4)
+  const along = hand * rand() * Math.min(HAND / 4, len / 4)
   const across = byHand(3)
   return { dx: (d.dx * along - d.dy * across) / len, dy: (d.dy * along + d.dx * across) / len }
 }
-// Each thing moved by hand its own way; a note stuck on something that moves
-// goes exactly as that does.
+// Each thing moved by hand its own way; things moved together (a page and
+// what came from it, a note stuck on something) as one. A hand's give that
+// would put a thing in something's way (keepApart) isn't taken: it goes
+// exactly where it was going.
 function byHandAll(moved, hand) {
-  const gives = new Map([...moved].map(([id, d]) => [id, give(d, hand)]))
-  const carrier = id => (m => (m && moved.has(m) ? carrier(m) : id))(state.nodes[id].on)
-  return new Map([...moved].map(([id, d]) => {
-    const g = gives.get(carrier(id))
-    return [id, { dx: d.dx + g.dx, dy: d.dy + g.dy }]
-  }))
+  const gives = new Map() // one for each lot moving together (the same way, as far)
+  const lot = d => `${d.dx},${d.dy}`
+  for (const d of moved.values()) if (!gives.has(lot(d))) gives.set(lot(d), give(d, hand))
+  const given = new Map([...moved].map(([id, d]) => (g => [id, { dx: d.dx + g.dx, dy: d.dy + g.dy }])(gives.get(lot(d)))))
+  const keep = tableNow()
+  const all = Object.values(state.nodes).filter(n => !n.unsure)
+  const clash = (n, by) => all.some(q => q.id !== n.id && inWay(movedBy(n, by), movedBy(q, by), keep(n, q)))
+  for (const [id, d] of moved) if (clash(state.nodes[id], given) && !clash(state.nodes[id], moved)) given.set(id, d)
+  return given
 }
 // Things slide to where they now are, in step with the newcomer's arrival;
 // their lines follow them. Moved by hand (`hand`: 1 pushed aside, -1 closing
@@ -1372,14 +1540,12 @@ function addEdge(data) {
 function removeNode(id) {
   const gone = state.nodes[id]
   if (!gone) return
-  const from = gone.type === 'page' && between(id) && state.nodes[state.edges.find(e => e.to === id && state.nodes[e.from]).from]
-  const side = from && sideOf(from, gone)
-  const at = from && ghostAt(gone, side)
+  const at = slipAt(gone)
   const near = state.edges.filter(e => e.from === id || e.to === id).map(e => (e.from === id ? e.to : e.from)) // (the walks it was in)
-  const ghost = from ? addNode({ type: 'ghost', url: gone.url, canonical: gone.canonical, title: gone.title, favicon: gone.favicon, bg: gone.bg, z: gone.z, ...at, ...GHOST, was: { w: gone.w, h: gone.h } }) : null
+  const ghost = at ? addNode({ type: 'ghost', url: gone.url, canonical: gone.canonical, title: gone.title, favicon: gone.favicon, bg: gone.bg, z: gone.z, ...at, ...GHOST, was: { w: gone.w, h: gone.h } }) : null
   drop(id, ghost?.id)
   if (ghost) appear(ghost.id)
-  for (let g; (g = Object.values(state.nodes).find(n => n.type === 'ghost' && !between(n.id))); ) drop(g.id) // (one left at an end goes)
+  for (let g; (g = Object.values(state.nodes).find(n => n.type === 'ghost' && !holds(n.id))); ) drop(g.id) // (one left joining one thing or none goes)
   gather(new Set(near.filter(n => state.nodes[n]).flatMap(n => [...walkOf(n)])))
   drawEdges()
   knowDoors()
@@ -1419,94 +1585,65 @@ function onward(id, from) {
   const back = walkOf(from, id)
   return [...walkOf(id)].filter(o => o !== id && !back.has(o) && state.nodes[o].on !== id) // (a note stuck on it is left where it was)
 }
-// A walk gathers back in whenever it changes (a page opened, a page closed):
-// where there is room now, things go back into it by the rule that placed them. Each page (or
-// slip) lying further from the page it was opened from than a hand would put
-// it goes where placing would put it now (bestBeside), beside that page, if
-// there is room; else in toward it, across and down, as far as it
-// can without landing on anything (all the way, else three quarters, half, a
-// quarter), taking what came from it along. Pages nearest the start of the walk first. Across the
-// line, each stays where the hand put it. So what the closed page had pushed
-// aside comes back, and nothing keeps room for a slip. (`walk`: ids)
+// A walk gathers back in whenever it changes (a page opened, closed or
+// opened again): where there is room now, a page moved out of its place
+// comes back into it (planner: gatherIn), pages nearest the start of the walk
+// first, all in one slide, each closing up a little short of where it goes.
+// So what a closed page had pushed aside comes back, and nothing keeps room
+// for a slip: a slip stays where its page's thread came in, and the walk
+// closes up round it. (`walk`: ids)
 function gather(walk) {
-  const moved = new Map() // id -> { dx, dy }
-  const at = n => movedBy(n, moved)
-  const depth = id => {
-    let d = 0
-    for (let o = openerOf(id); o && d < walk.size; o = openerOf(o)) d++
-    return d
-  }
-  const sheets = [...walk].map(id => state.nodes[id]).filter(n => n && (n.type === 'page' || n.type === 'ghost')).sort((a, b) => depth(a.id) - depth(b.id))
-  const others = Object.values(state.nodes).filter(n => !n.unsure)
-  const room = (a, b) => (a.type !== 'page' || b.type !== 'page' ? ROOM : walk.has(b.id) ? DESK.gap : PLACE.room) / 2
-  for (const p of sheets) {
+  let moved = new Map()
+  const pages = [...walk].map(id => state.nodes[id]).filter(n => n?.type === 'page').sort((a, b) => depthOf(a.id) - depthOf(b.id))
+  for (const p of pages) {
     const o = state.nodes[openerOf(p.id)]
-    if (!o) continue
-    const P = at(p)
-    const O = at(o)
-    // how much further than a desk's gap it lies, across and down (0 where they overlap that way)
-    const want = roomBetween(P, O, DESK.gap) + NEAR * 2 // (as near as a hand puts it)
-    const ex = Math.max(0, P.x - (O.x + O.w) - want) - Math.max(0, O.x - (P.x + P.w) - want)
-    const ey = Math.max(0, P.y - NAME - (O.y + O.h) - want) - Math.max(0, O.y - NAME - (P.y + P.h) - want)
-    if (!ex && !ey) continue
-    const group = new Set([p.id, ...onward(p.id, o.id)])
-    for (const g of [...group]) for (const note of notesOn(g)) group.add(note.id)
-    const clear = (dx, dy) => [...group].every(g => {
-      const there = (n => ({ ...n, x: n.x + dx, y: n.y + dy }))(at(state.nodes[g]))
-      return !others.some(q => !group.has(q.id) && overlap(there, at(q), room(there, q)))
-    })
-    // where placing would put it now, beside its page, if there is room; else
-    // in toward its page as far as it can go
-    const to = bestBeside(o, P, familyOf(o.id, p.id), b => clear(b.x - P.x, b.y - P.y), moved)
-    const ways = [
-      ...(to ? [{ dx: to.x - P.x, dy: to.y - P.y }] : []),
-      ...[1, 0.75, 0.5, 0.25].map(f => ({ dx: -Math.round(ex * f), dy: -Math.round(ey * f) })),
-    ]
-    const way = ways.find(w => clear(w.dx, w.dy))
-    if (!way) continue
-    for (const g of group) {
-      const m = moved.get(g) || { dx: 0, dy: 0 }
-      moved.set(g, { dx: m.dx + way.dx, dy: m.dy + way.dy })
-    }
+    if (o) moved = planner(o).gatherIn(p, moved)
   }
   slide(moved, -1)
 }
-// A page closed from the middle of a trail (one led to it and it led on)
-// leaves its name where it lay, so the trail still shows how you came to what
-// came after. A ghost stands between two things: left at an end, it goes. A
-// click opens the page again where it was.
-const between = id => state.edges.some(e => e.to === id && state.nodes[e.from]) && state.edges.some(e => e.from === id && state.nodes[e.to])
-// Pulled off its pin, a scrap of the page's margin tears round the pin, its
-// address printed on it.
+// A page closed while it joins two or more things (the page it came from,
+// pages it led on to, pieces cut from it, a page that linked to it later)
+// leaves its name where it lay, a slip, so they stay joined and the walk
+// still shows how you came to what came after: a page you started from as
+// much as one in the middle. A slip is only ever between things: left joining
+// one, or none, it goes. A click opens the page again where it was.
+const holds = id => new Set(state.edges.flatMap(e => (e.from === id ? [e.to] : e.to === id ? [e.from] : [])).filter(o => state.nodes[o])).size >= 2
+// Where a closed page's slip lies, if it leaves one: where the line it came by
+// came in, else (a page you started from) where its pin was.
+function slipAt(n) {
+  if (n.type !== 'page' || !holds(n.id)) return null
+  const from = state.nodes[state.edges.find(e => e.to === n.id && state.nodes[e.from])?.from]
+  return ghostAt(n, from ? sideOf(from, n) : PINNED)
+}
+const PINNED = { x: 0, y: 1 } // (a page's pin is in the middle of its head: from there it hangs down)
+// What is left of a page: its address, where the walk passed
+// through it (its line runs on through: renderEdges).
 const GHOST = { w: sq(6), h: sq(0.75), pin: sq(0.4) }
 function mountGhost(node, view) {
-  const pin = el('span', 'pin')
-  const fav = el('img', 'fav')
-  fav.onerror = () => fav.remove()
-  fav.src = node.favicon || iconOf(node.url)
-  pin.append(fav)
-  const scrap = el('span', 'scrap', addressOf(node.url))
-  scrap.style.setProperty('--tear', `${(tabAt(node.id) - 0.5) * 8}deg`) // (each tears its own way)
   view.el.title = node.title || addressOf(node.url)
-  view.el.append(scrap, pin)
-  paintTab(node, view)
+  view.el.append(el('span', 'slip', addressOf(node.url)))
 }
 function reopen(id) {
   const g = state.nodes[id]
   const w = g.was?.w || pageSize().w
   const h = g.was?.h || pageSize().h
   const from = state.nodes[state.edges.find(e => e.to === id && state.nodes[e.from])?.from]
-  const side = from ? sideOf(from, g) : { x: 1, y: 0 }
+  const side = from ? sideOf(from, g) : PINNED
   // the page opens out from where its ghost is pinned, away from where it was
-  // come to from; what it led on to moves back out of its way
-  const box = { type: 'page', w, h, x: Math.round(side.x > 0 ? g.x : side.x < 0 ? g.x + g.w - w : g.x + g.w / 2 - w / 2), y: Math.round(side.y < 0 ? g.y + g.h - h : g.y + g.h / 2 + NAME / 2) }
+  // come to from; what it led on to moves back out of its way. Where the way
+  // back is in its way (the walk has moved round the slip since), it is set
+  // down beside its page as a page opened from it is.
+  const box = { id, type: 'page', w, h, x: Math.round(side.x > 0 ? g.x : side.x < 0 ? g.x + g.w - w : g.x + g.w / 2 - w / 2), y: Math.round(side.y < 0 ? g.y + g.h - h : g.y + g.h / 2 + NAME / 2) }
   // (opened out by hand: it lands a little off, away from where it came from, never back into it)
-  box.x += side.x ? Math.round(side.x * Math.random() * NEAR) : byHand(NEAR)
-  box.y += side.y ? Math.round(side.y * Math.random() * NEAR) : byHand(NEAR)
-  const moved = (from && pushAside(box, from, side, id)) || new Map() // (what it led on to, and anything else there, makes way)
-  const page = addNode({ type: 'page', url: g.url, canonical: g.canonical, title: g.title, favicon: g.favicon, bg: g.bg, x: box.x, y: box.y, w, h })
+  box.x += side.x ? Math.round(side.x * rand() * NEAR) : byHand(NEAR)
+  box.y += side.y ? Math.round(side.y * rand() * NEAR) : byHand(NEAR)
+  const plan = planner(from || g, id) // (the page takes its slip's id until it is laid)
+  const moved = plan.makeWay([box], new Set(), new Map())
+  const put = moved ? { box, m: moved } : plan.setBeside(box, new Map(), 3) || { box, m: new Map() }
+  const page = addNode({ type: 'page', url: g.url, canonical: g.canonical, title: g.title, favicon: g.favicon, bg: g.bg, x: put.box.x, y: put.box.y, w, h })
   drop(id, page.id)
-  slide(moved, 1)
+  slide(put.m, 1)
+  gather(walkOf(page.id))
   drawEdges()
   appear(page.id)
   commit({ kind: 'open', node: page.id, url: page.url })
@@ -1552,8 +1689,8 @@ function close(id) {
   // back into where it came from (the page it was opened or cut from), the
   // way it grew out of it; things with no origin just shrink where they are,
   // as does a page that leaves a ghost (into its ghost)
-  const ghosting = from && n.type === 'page' && between(id)
-  const to = ghosting ? (g => ({ x: g.x + GHOST.w / 2, y: g.y + GHOST.h / 2 }))(ghostAt(n, sideOf(from, n))) : from ? exitPoint(from, centreOf(from), centreOf(n), 0) : centreOf(n)
+  const slip = slipAt(n)
+  const to = slip ? { x: slip.x + GHOST.w / 2, y: slip.y + GHOST.h / 2 } : from ? exitPoint(from, centreOf(from), centreOf(n), 0) : centreOf(n)
   v.el.style.pointerEvents = 'none'
   v.el.animate(
     [
@@ -1671,7 +1808,6 @@ function place(node) {
   // the canvas, not one for each note
   if (auto && !restoring) node.h = v.el.offsetHeight || node.h
   if (auto && node.tilt != null) v.el.style.setProperty('--tilt', `${node.tilt}deg`) // (as it was turned, after undo too)
-  if (node.type === 'page' && v.el.style.getPropertyValue('--tab-at') !== String(pinAt(node))) v.el.style.setProperty('--tab-at', pinAt(node))
 }
 function frame(sandbox, src) {
   const f = el('iframe')
@@ -1686,34 +1822,25 @@ function grabHandle() {
   return g
 }
 
-// A page is a printout: a sheet of paper, the site printed on it, one line
-// printed at its head as a browser prints one, its title at the left and its
-// address at the right; held to the board by a pin through its head, its
-// site's icon. The head is where you hold it.
-// Its pin's head is in the page's own colour (as last seen: a page coming
-// back has it before it loads).
-const COLOUR = /^rgba?\([\d., ]+\)$/
+// A page: the site itself, its head above it with its title and
+// its address, each part of which is a place (addressParts). The head is
+// where you hold it.
+const COLOUR = /^rgba?\([\d., ]+\)$/ // (a page's own background, as it says it)
+// A page's head is in the page's own colour (as last seen: a page coming back
+// has it before it loads), its words dark or light on it as they read best.
 function paintTab(n, v) {
-  v.el.style.setProperty('--tab', COLOUR.test(n.bg) ? n.bg : '')
+  const rgb = COLOUR.test(n.bg) && n.bg.match(/[\d.]+/g).map(Number)
+  const solid = rgb && (rgb[3] ?? 1) > 0.5
+  v.el.style.setProperty('--tab', solid ? n.bg : '')
+  const light = solid && 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2] > 140
+  v.el.style.setProperty('--tab-ink', solid ? (light ? '#2b241c' : '#f6f1e8') : '')
 }
-// Where a page's pin goes in: at the middle of its head, by hand, a quarter
-// of a square either side at most: the same for a page each time (from its
-// id) until it is moved; set down again, it is pinned again, wherever the
-// hand pushes it in this time (pinAt).
-const tabAt = id => 0.25 + 0.5 * ([...id].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % 1000) / 1000
-const pinAt = n => n.pin ?? tabAt(n.id)
+const tabAt = id => 0.25 + 0.5 * ([...id].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % 1000) / 1000 // (a number of a thing's own, 0.25 to 0.75: how a hand left it)
 function mountPage(node, view) {
   const name = el('div', 'bar')
-  view.el.style.setProperty('--tab-at', pinAt(node))
-  const fav = el('img', 'fav')
-  fav.style.visibility = 'hidden'
-  fav.onload = () => ((fav.style.visibility = ''), views.get(node.id)?.el.classList.add('has-icon')) // (zoomed out, the icon stands for the site)
-  fav.onerror = () => ((fav.style.visibility = 'hidden'), views.get(node.id)?.el.classList.remove('has-icon'))
   const address = el('div', 'address') // its levels above the page are places to go up to (style.css)
-  const pin = el('span', 'pin') // (the site's icon is its pin: style.css)
-  pin.append(fav)
   const title = el('div', 'title')
-  name.append(pin, title, address)
+  name.append(title, address)
   const body = el('div', 'body')
   const kept = restoring && keptCopies.get(node.id)
   // restored out of reach: it loads when it comes within reach (tend), by the
@@ -1730,7 +1857,7 @@ function mountPage(node, view) {
   body.append(...(f ? [f] : []), arriving)
   view.el.append(name, body)
   paintTab(node, view)
-  Object.assign(view, { frame: f, body, fav, title, address, when })
+  Object.assign(view, { frame: f, body, title, address, when })
   view.el.classList.add('loading')
   if (kept) showCopy(node.id, kept)
   touch(node.id)
@@ -2132,15 +2259,12 @@ function fitContent(n) {
   } else if (n.ratio) n.h = Math.round(n.w * n.ratio)
 }
 
-// Clips, images and quotes are taped down where you put them, with washi in
-// the colour of the page they came from, their source typed on it: click it
-// to go to the page. Each strip is stuck on a little differently (its id).
+// Clips, images and quotes say where they came from, above them: click it
+// to go to the page.
 function sourceChip(node) {
   const chip = el('button', 'chip')
   chip.append(el('span', null, 'from ' + hostOf(node.url))) // (the site; the whole address on hover)
   chip.title = node.url
-  if (COLOUR.test(node.tape)) chip.style.setProperty('--washi', node.tape)
-  chip.style.setProperty('--tilt', `${(tabAt(node.id) - 0.5) * 6}deg`)
   chip.addEventListener('pointerdown', e => e.stopPropagation())
   chip.addEventListener('click', e => {
     e.stopPropagation()
@@ -2191,10 +2315,21 @@ function updateName(id) {
     v.address.replaceChildren(...addressParts(n.url))
     v.address.title = (() => { try { return decodeURI(n.url) } catch { return n.url } })() // (the whole of it, where one line can't hold it)
   }
+  // your copy: the head says so, and lets you look at the original and back
+  const changed = !!n.edits && Object.keys(n.edits).length > 0
+  if (changed && !v.copy) {
+    v.copy = el('button', 'copy')
+    v.copy.addEventListener('pointerdown', e => e.stopPropagation())
+    v.copy.addEventListener('click', e => (e.stopPropagation(), lookAt(id, !state.nodes[id].original)))
+    v.title.after(v.copy)
+  }
+  if (v.copy) {
+    v.copy.hidden = !changed
+    v.copy.textContent = n.original ? 'original · see yours' : 'yours · see original'
+  }
   // its title printed at its head, as a browser prints a page (its address until it says one)
   const title = n.title || addressOf(n.url)
   if (v.title.textContent !== title) v.title.textContent = title
-  if (n.favicon && v.fav.getAttribute('src') !== n.favicon) v.fav.src = n.favicon
   // doors in notes say whether this place is here and what it is called
   if (v.door !== `${n.url} ${n.title}`) {
     v.door = `${n.url} ${n.title}`
@@ -2307,10 +2442,9 @@ function pulse(id) {
 }
 
 // -------------------------------------------------------------------- lines
-// A connection: a thin straight line joining two things (a page and the page
-// whose link opened it, a piece and the page it was cut from, a page and its
-// past), touching both, as a thread between them would. It lies on the table
-// under them and follows both ends.
+// A connection: a line in a colour joining two things (a page and the page a
+// link in it opened, a piece and the page it was cut from), drawn over them as
+// with a felt pen, from one to the other, following both as they move.
 
 const SVG = 'http://www.w3.org/2000/svg'
 const bornAt = new Map() // edge id -> when it was made, to fade new lines in
@@ -2326,12 +2460,13 @@ let pressedAt = null
 edgesSvg.addEventListener('pointerdown', e => (pressedAt = { x: e.clientX, y: e.clientY }))
 edgesSvg.addEventListener('click', e => {
   const edge = state.edges.find(x => x.id === e.target.closest('g')?.dataset.id)
-  const g = edge && geometry(edge)
-  if (!g || !pressedAt || Math.hypot(e.clientX - pressedAt.x, e.clientY - pressedAt.y) > 3) return
+  const points = edge && drawn.get(edge.id)?.points
+  if (!points || !pressedAt || Math.hypot(e.clientX - pressedAt.x, e.clientY - pressedAt.y) > 3) return
   const [a, b] = [edge.from, edge.to].map(id => coverage(state.nodes[id]))
   if (Math.max(a, b) >= 0.25) return travel(a >= b ? edge.to : edge.from)
   const p = toWorld(e.clientX, e.clientY)
-  travel(Math.hypot(p.x - g.x1, p.y - g.y1) < Math.hypot(p.x - g.x2, p.y - g.y2) ? edge.to : edge.from)
+  const [s, t] = [points[0], points.at(-1)]
+  travel(Math.hypot(p.x - s.x, p.y - s.y) < Math.hypot(p.x - t.x, p.y - t.y) ? edge.to : edge.from)
 })
 function drawEdges() {
   if (!edgeFrame) edgeFrame = requestAnimationFrame(renderEdges)
@@ -2339,97 +2474,281 @@ function drawEdges() {
 // Each line as drawn (its group and what was last written to it), so a frame
 // only touches the lines that changed: while things slide or are carried, the
 // rest of the canvas's lines stay as they are.
-const drawn = new Map() // edge id -> { group, cls, line, head }
+const drawn = new Map() // edge id -> { group, colour, cls, line, points }
 function renderEdges() {
   edgeFrame = 0
   const seen = new Set()
-  const lineOf = lines()
-  for (const edge of state.edges) {
-    const g = geometry(edge)
-    if (!g) continue
+  colourLines()
+  for (const [edge, g] of shapes()) {
     seen.add(edge.id)
     let d = drawn.get(edge.id)
     if (!d) {
       const group = document.createElementNS(SVG, 'g')
       group.dataset.id = edge.id
-      group.innerHTML = '<path class="shade"/><path class="line"/><path class="way"/>' // (shade: on the board below it; way: where a pointer takes the thread, wider than it)
+      group.innerHTML = '<path class="line"/><path class="way"/><circle class="pass"/><path class="head" d="M-7,-4.5 L0,0 L-7,4.5"/>' // (way: where a pointer takes the line, wider than it; pass: a slip it runs through; head: where it arrives)
       edgesSvg.append(group)
       if (!reduceMotion && performance.now() - (bornAt.get(edge.id) || 0) < 300) group.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 380, delay: 140, fill: 'backwards' })
       d = { group }
       drawn.set(edge.id, d)
     }
-    const colour = edge.kind === 'clip' ? '' : lineOf(edge.from)
+    const colour = edge.kind === 'link' ? LINES[edge.line] : ''
     if (d.colour !== colour) d.group.style.setProperty('--thread', (d.colour = colour))
-    const cls = `${edge.kind}${hotNodes.has(edge.from) || hotNodes.has(edge.to) ? ' hot' : ''}`
-    if (d.cls !== cls) d.group.setAttribute('class', (d.cls = cls))
-    const line = `M${g.x1},${g.y1} Q${g.mx},${g.my} ${g.x2},${g.y2}`
-    if (d.line !== line) for (const path of d.group.querySelectorAll('path')) path.setAttribute('d', (d.line = line))
+    if (d.cls !== edge.kind) d.group.setAttribute('class', (d.cls = edge.kind))
+    d.points = g.points
+    const line = `M${g.points.map(q => `${Math.round(q.x)},${Math.round(q.y)}`).join(' L')}`
+    if (d.line !== line) {
+      for (const path of d.group.querySelectorAll('path.line, path.way')) path.setAttribute('d', (d.line = line))
+      const [s0] = g.points
+      const e = g.points.at(-1)
+      const at = (q, turn = 0) => `translate(${Math.round(q.x)}px, ${Math.round(q.y)}px) rotate(${Math.round(turn)}deg)`
+      const pass = d.group.querySelector('.pass')
+      pass.classList.toggle('open', g.pass) // (where a line starts: a solid point at a page, an open one at a slip it runs through)
+      pass.setAttribute('cx', Math.round(s0.x))
+      pass.setAttribute('cy', Math.round(s0.y))
+      const head = d.group.querySelector('.head')
+      const before = g.points.findLast(q => q.x !== e.x || q.y !== e.y) || s0
+      head.style.display = g.arrow ? '' : 'none'
+      head.style.transform = at(e, (Math.atan2(e.y - before.y, e.x - before.x) * 180) / Math.PI)
+    }
   }
   for (const [id, d] of drawn) {
     if (seen.has(id)) continue
     d.group.remove()
     drawn.delete(id)
+    routes.delete(id)
   }
 }
-// Each walk is a line of its own colour, as a city's train lines are: a page
-// you started from (one nothing led to: an address typed, a search) takes
-// the colour least in use, and everything followed from it keeps it, branches
-// and all. Its threads are in it, so you can tell one walk from another
-// across the board. A link to a page already on the board joins the two
-// walks without making them one (`joins`): that thread is in the colour of
-// the walk it starts from, and the page keeps its own. (Pieces keep their
-// linen thread: cut, not followed.)
-const LINES = ['#93352b', '#2f4f86', '#4d6b2a', '#a8741a', '#6d3b6e', '#21706b', '#b4532a']
-function lines() {
-  const root = new Map()
-  const startOf = id => {
-    if (root.has(id)) return root.get(id)
-    const seen = new Set()
-    let at = id
-    for (let e; !seen.has(at) && (e = state.edges.find(e => e.to === at && e.kind !== 'clip' && !e.joins && state.nodes[e.from])); at = e.from) seen.add(at)
-    root.set(id, at)
-    return at
+// A line continues or branches. The first page opened from a page continues
+// the line that page came by, in its colour; each further page opened from it
+// starts a line of its own, in the colour least in use on the board (other
+// than the one going on through the page). From a page nothing led to (an
+// address typed, a search), the first page opened takes the colour least in
+// use, and that is the line that goes on. A link to a page already on the
+// board (`joins`) is in the colour of the line its page came by (from a page
+// nothing led to: the least in use). Each link is given its colour once, in
+// the order the links were made, and keeps it (`edge.line`). (Pieces keep
+// their linen thread: cut, not followed.)
+const LINES =['#e2553f', '#2a9d8f', '#3f6fd8', '#eea02b', '#8f5cd6', '#e0628c', '#5aa443'] // (vermilion, teal, cobalt, saffron, violet, rose, leaf: apart from each other, and from the board and white pages)
+function colourLines() {
+  const opened = e => e.kind === 'link' && !e.joins
+  const waiting = state.edges.filter(e => e.kind === 'link' && e.line == null)
+  if (!waiting.length) return
+  const used = LINES.map(() => 0)
+  for (const e of state.edges) if (e.line != null) used[e.line]++
+  const least = but => used.reduce((m, n, i) => (i !== but && n < used[m] ? i : m), but === 0 ? 1 : 0) // (the first such, if several)
+  const give = (e, seen = new Set()) => {
+    if (e.line != null || seen.has(e)) return e.line
+    seen.add(e)
+    const came = state.edges.find(x => x.to === e.from && opened(x))
+    const first = state.edges.find(x => x.from === e.from && opened(x))
+    e.line = e.joins || e === first ? (came && give(came, seen)) ?? least() : least(give(first, seen))
+    used[e.line]++
+    return e.line
   }
-  return id => {
-    const r = state.nodes[startOf(id)]
-    if (!r) return LINES[0]
-    if (r.line == null) {
-      const used = LINES.map(() => 0)
-      for (const n of Object.values(state.nodes)) if (n.line != null) used[n.line % LINES.length]++
-      r.line = used.indexOf(Math.min(...used))
+  for (const e of waiting) give(e)
+  save()
+}
+// ------------------------------------------------------------------ lines
+// A line joins a page to the page opened from it, in its colour (colourLines),
+// drawn on top of everything. It says: from this page, that one.
+// - It leaves the one page on the side facing the other and arrives at the
+//   other on the side facing back: left and right if the two lie level (their
+//   tops to bottoms overlap), top and bottom if one lies above the other, and
+//   corner to corner across the way they are further apart, turning between.
+// - On each side it is at the middle of the stretch the two pages share, so
+//   two lying beside each other are joined straight across the gap; with none
+//   shared, at the middle of the side. Lines meeting a page at one point are
+//   set apart along its side (endsApart).
+// - It arrives with an open arrowhead pointing in. A slip (a page closed
+//   between) is a point it passes through.
+// - In between it takes the shortest way with the fewest turns through the
+//   open space between pages, along the middles of the gaps, never through a
+//   page (route); lines sharing a stretch run beside each other (spread).
+// A piece's line is the same, from its page to the piece.
+const extent = n => ({ l: n.x, r: n.x + n.w, t: n.y - (n.type === 'page' ? NAME : 0), b: n.y + n.h }) // (a page with its head)
+const passOf = g => ({ x: Math.round(g.x + GHOST.pin), y: Math.round(g.y) }) // a slip's point: at its top, left of its name, so the name hangs under the line and no line runs through its words
+const pagesNow = () => Object.values(state.nodes).filter(n => n.type === 'page' && !n.unsure).map(n => ({ id: n.id, ...extent(shownAt(n)) }))
+// The line through the middle of the open space on one side of a page (or a
+// piece): halfway to the page facing it there, if one is within two gaps,
+// else a gap out. Lines run along these.
+function clearOf(o, side, pages) {
+  const [across, dir] = { l: ['x', -1], r: ['x', 1], t: ['y', -1], b: ['y', 1] }[side]
+  const at = o[side]
+  const facing = pages
+    .filter(w => w.id !== o.id && (across === 'x' ? w.t < o.b && w.b > o.t : w.l < o.r && w.r > o.l))
+    .map(w => w[{ l: 'r', r: 'l', t: 'b', b: 't' }[side]])
+    .filter(v => (v - at) * dir >= 0 && Math.abs(v - at) <= 2 * DESK.gap)
+  const near = facing.length ? facing.reduce((m, v) => (Math.abs(v - at) < Math.abs(m - at) ? v : m)) : at + 2 * dir * DESK.gap
+  return Math.round((at + near) / 2)
+}
+// Where a line leaves `from` and arrives at `to`: for each, the side it
+// meets, the point on it (`at`), and where along that side the other lies
+// (`toward`). A slip is its point.
+function ends(from, to) {
+  const box = n => (n.type === 'ghost' ? (p => ({ l: p.x, r: p.x, t: p.y, b: p.y }))(passOf(n)) : extent(n))
+  const [a, b] = [box(from), box(to)]
+  const level = a.t < b.b && a.b > b.t
+  const above = a.l < b.r && a.r > b.l
+  const across = level || (!above && Math.max(b.l - a.r, a.l - b.r) >= Math.max(b.t - a.b, a.t - b.b)) ? 'x' : 'y'
+  const [lo, hi, side] = across === 'x' ? ['t', 'b', (b.l + b.r) / 2 >= (a.l + a.r) / 2 ? 'r' : 'l'] : ['l', 'r', (b.t + b.b) / 2 >= (a.t + a.b) / 2 ? 'b' : 't']
+  const shared = level || above ? [Math.max(a[lo], b[lo]), Math.min(a[hi], b[hi])] : null // (the stretch along the facing sides that both have)
+  const end = (o, n, side, other) => {
+    const along = Math.round(shared ? (shared[0] + shared[1]) / 2 : (o[lo] + o[hi]) / 2)
+    return { id: n.id, box: { id: n.id, ...o }, side, slip: n.type === 'ghost', at: across === 'x' ? { x: o[side], y: along } : { x: along, y: o[side] }, toward: (other[lo] + other[hi]) / 2 }
+  }
+  return [end(a, from, side, b), end(b, to, { l: 'r', r: 'l', t: 'b', b: 't' }[side], a)]
+}
+// Lines that would meet a page on one side nearer each other than lines
+// running beside each other are set apart along it by that step, in the order
+// of where they go (so they don't cross): around the point they share, or,
+// if one of them is a straight line across a gap, around where that one is,
+// so it stays straight. A straight line set apart moves at both ends.
+function endsApart(list) {
+  const bySide = new Map()
+  for (const e of list) bySide.set(`${e.id} ${e.side}`, [...(bySide.get(`${e.id} ${e.side}`) || []), e])
+  for (const all of bySide.values()) {
+    const along = 'lr'.includes(all[0].side) ? 'y' : 'x'
+    all.sort((m, n) => m.at[along] - n.at[along])
+    for (let i = 0, j; i < all.length; i = j) {
+      for (j = i + 1; j < all.length && all[j].at[along] - all[j - 1].at[along] < BESIDE; j++);
+      const lot = all.slice(i, j).sort((m, n) => m.toward - n.toward)
+      const place = k => k - (lot.length - 1) / 2
+      const straight = lot.filter(e => e.mate)
+      const mid = straight.length === 1 ? straight[0].at[along] - place(lot.indexOf(straight[0])) * BESIDE : lot.reduce((s, e) => s + e.at[along], 0) / lot.length
+      lot.forEach((e, k) => {
+        e.at = { ...e.at, [along]: Math.round(mid + place(k) * BESIDE) }
+        if (e.mate && !e.mate.slip) e.mate.at = { ...e.mate.at, [along]: e.at[along] }
+      })
     }
-    return LINES[r.line % LINES.length]
   }
 }
-// A thread is wound round pins: from the pin of the page a link was followed
-// in to the pin of the page it led to (a page's pin is in its top margin; a
-// ghost keeps its pin). A piece is taped at its top edge: its thread runs
-// back from there to its page's pin. Under its own weight a thread sags a
-// little, a fiftieth of its length at most a quarter square, each its own.
-// Wound round a pin by hand, each thread leaves it at its own spot on the
-// pin's rim, a few pixels to one side or the other of the next: where
-// several meet at one pin they fan out from it, not from one point.
-function pinOf(n) {
-  if (n.type === 'page') return { x: n.x + n.w / 2 + SQ * (pinAt(n) - 0.5), y: n.y - NAME / 2 }
-  if (n.type === 'ghost') return { x: n.x + GHOST.pin, y: n.y + n.h / 2 }
-  return { x: n.x + n.w / 2, y: n.y } // (where its tape is)
+// Every line's way across the board as things lie now: edge -> { points,
+// pass, arrow }. Two ends facing each other across open space are joined
+// straight (`mate`: each other's other end); otherwise each sets off from the
+// middle of the gap off its side (clearOf), and route finds the way between.
+function shapes() {
+  const pages = pagesNow()
+  const lines = []
+  const straight = (s, e, across, along) => s.at[along] === e.at[along] && (e.at[across] - s.at[across]) * ('rb'.includes(s.side) ? 1 : -1) > 0 && !pages.some(o => o.id !== s.id && o.id !== e.id && closeTo(o, s.at.x, s.at.y, e.at.x, e.at.y))
+  for (const edge of state.edges) {
+    const [from, to] = [edge.from, edge.to].map(id => state.nodes[id] && shownAt(state.nodes[id]))
+    if (!from || !to) continue
+    const [s, e] = ends(from, to)
+    const axes = 'lr'.includes(s.side) ? ['x', 'y'] : ['y', 'x']
+    if (straight(s, e, ...axes)) [s.mate, e.mate] = [e, s]
+    lines.push({ edge, from, to, s, e, axes })
+  }
+  endsApart(lines.flatMap(l => [l.s, l.e]).filter(e => !e.slip))
+  const all = new Map()
+  for (const { edge, from, to, s, e, axes } of lines) {
+    const off = end => (end.slip ? end.at : { ...end.at, [axes[0]]: clearOf(end.box, end.side, pages) })
+    // (a line doesn't touch a page: it starts and ends off its side by the step lines keep from each other)
+    const stood = end => (end.slip ? end.at : { ...end.at, [axes[0]]: end.at[axes[0]] + ('rb'.includes(end.side) ? BESIDE : -BESIDE) })
+    const points = straight(s, e, ...axes) ? [stood(s), stood(e)] : [stood(s), ...route(edge.id, off(s), off(e), pages), stood(e)]
+    all.set(edge, { points, pass: from.type === 'ghost', arrow: to.type !== 'ghost' })
+  }
+  spread([...all.values()])
+  return all
 }
-function geometry(edge) {
-  const from = state.nodes[edge.from] && shownAt(state.nodes[edge.from])
-  const to = state.nodes[edge.to] && shownAt(state.nodes[edge.to])
-  if (!from || !to) return null
-  const [a, b] = wound(pinOf(from), pinOf(to), edge.id)
-  const sag = Math.min(SQ / 4, Math.hypot(b.x - a.x, b.y - a.y) / 50) * (0.8 + 0.4 * tabAt(edge.id))
-  return { x1: a.x, y1: a.y, mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2 + sag, x2: b.x, y2: b.y }
+// The way from `p` to `q` through the open space: along the middles of the
+// gaps (clearOf each side of each page near), clear of every page by a
+// third of a square, the shortest counting each turn as two squares more.
+// Across a page only where there is no way round (pages lying on each
+// other): that costs as much as a thousand squares. Worked out once for
+// where things lie (`routes`).
+const TURN = sq(2)
+const THROUGH = sq(1000)
+const CLEAR = DESK.gap / 3 // between a line and a page it passes: a third of the gap, so a line along its middle has room on both sides
+// whether the straight stretch from (x1, y1) to (x2, y2) comes nearer the box `o` than CLEAR
+const closeTo = (o, x1, y1, x2, y2) => Math.max(x1, x2) > o.l - CLEAR && Math.min(x1, x2) < o.r + CLEAR && Math.max(y1, y2) > o.t - CLEAR && Math.min(y1, y2) < o.b + CLEAR
+const routes = new Map() // edge id -> { key, way }
+function route(id, p, q, pages) {
+  const key = `${p.x},${p.y},${q.x},${q.y};${pages.map(o => `${Math.round(o.l)},${Math.round(o.t)},${Math.round(o.r)},${Math.round(o.b)}`).join(';')}`
+  const known = routes.get(id)
+  if (known?.key === key) return known.way
+  const span = { w: pageSize().w * 1.5, h: pageSize().h * 1.5 } // (only what lies within a page or so of the way)
+  const near = pages.filter(o => o.r > Math.min(p.x, q.x) - span.w && o.l < Math.max(p.x, q.x) + span.w && o.b > Math.min(p.y, q.y) - span.h && o.t < Math.max(p.y, q.y) + span.h)
+  const xs = [...new Set([p.x, q.x, ...near.flatMap(o => [clearOf(o, 'l', near), clearOf(o, 'r', near)])])].sort((m, n) => m - n)
+  const ys = [...new Set([p.y, q.y, ...near.flatMap(o => [clearOf(o, 't', near), clearOf(o, 'b', near)])])].sort((m, n) => m - n)
+  const blocked = (x1, y1, x2, y2) => near.some(o => closeTo(o, x1, y1, x2, y2))
+  const start = [xs.indexOf(p.x), ys.indexOf(p.y)]
+  const goal = [xs.indexOf(q.x), ys.indexOf(q.y)]
+  const seen = new Set()
+  const open = heap((m, n) => m.cost - n.cost)
+  open.push({ i: start[0], j: start[1], d: -1, cost: 0, from: null })
+  let found = null
+  while (open.size()) {
+    const at = open.pop()
+    const k = `${at.i},${at.j},${at.d}`
+    if (seen.has(k)) continue
+    seen.add(k)
+    if (at.i === goal[0] && at.j === goal[1]) {
+      found = at
+      break
+    }
+    for (const [d, di, dj] of [[0, 1, 0], [1, -1, 0], [2, 0, 1], [3, 0, -1]]) {
+      const i = at.i + di
+      const j = at.j + dj
+      if (i < 0 || j < 0 || i >= xs.length || j >= ys.length) continue
+      const cost = at.cost + Math.abs(xs[i] - xs[at.i]) + Math.abs(ys[j] - ys[at.j]) + (at.d >= 0 && at.d !== d ? TURN : 0) + (blocked(xs[at.i], ys[at.j], xs[i], ys[j]) ? THROUGH : 0)
+      open.push({ i, j, d, cost, from: at })
+    }
+  }
+  const all = []
+  for (let at = found; at; at = at.from) all.unshift({ x: xs[at.i], y: ys[at.j] })
+  const way = all.filter((m, n) => n === 0 || n === all.length - 1 || !((all[n - 1].x === m.x && all[n + 1].x === m.x) || (all[n - 1].y === m.y && all[n + 1].y === m.y))) // (its corners)
+  routes.set(id, { key, way })
+  return way
 }
-const RIM = 3 // px either side of a pin's middle: within its 17 px head
-function wound(a, b, id) {
-  const len = Math.hypot(b.x - a.x, b.y - a.y) || 1
-  const nx = -(b.y - a.y) / len // across the thread
-  const ny = (b.x - a.x) / len
-  const off = k => Math.round((tabAt(id + k) - 0.5) * 4 * RIM * 10) / 10
-  const [s, t] = [off('a'), off('b')]
-  return [{ x: a.x + nx * s, y: a.y + ny * s }, { x: b.x + nx * t, y: b.y + ny * t }]
+// a heap: the least (by `less`) first
+function heap(less) {
+  const a = []
+  const swap = (i, j) => ([a[i], a[j]] = [a[j], a[i]])
+  return {
+    size: () => a.length,
+    push(v) {
+      a.push(v)
+      for (let i = a.length - 1, up; i && less(a[i], a[(up = (i - 1) >> 1)]) < 0; i = up) swap(i, up)
+    },
+    pop() {
+      const top = a[0]
+      const last = a.pop()
+      if (!a.length) return top
+      a[0] = last
+      for (let i = 0; ; ) {
+        const l = 2 * i + 1
+        const m = [l, l + 1].filter(k => k < a.length).reduce((m, k) => (less(a[k], a[m]) < 0 ? k : m), i)
+        if (m === i) break
+        swap(i, m)
+        i = m
+      }
+      return top
+    },
+  }
+}
+// Lines along the same stretch of a gap run beside each other, either side of
+// its middle, BESIDE apart; one alone keeps the middle. (Only stretches
+// between pages: where a line leaves and arrives stays.)
+const BESIDE = DESK.gap / 6 // a sixth of the gap: about twice a line's width (style.css) at 100%, so lines beside each other read as two
+function spread(shapes) {
+  const stretches = []
+  for (const g of shapes) for (let k = 1; k < g.points.length - 2; k++) {
+    const [p, q] = [g.points[k], g.points[k + 1]]
+    const down = p.x === q.x
+    if (!down && p.y !== q.y) continue
+    stretches.push({ g, k, axis: down ? 'x' : 'y', at: down ? p.x : p.y, lo: Math.min(down ? p.y : p.x, down ? q.y : q.x), hi: Math.max(down ? p.y : p.x, down ? q.y : q.x) })
+  }
+  const done = new Set()
+  for (const r of stretches) {
+    if (done.has(r)) continue
+    const lot = [r] // every stretch along the same line overlapping it, and those overlapping them
+    for (const o of lot) for (const m of stretches) if (!lot.includes(m) && m.g !== o.g && m.axis === o.axis && m.at === o.at && m.lo < o.hi && m.hi > o.lo) lot.push(m)
+    for (const m of lot) done.add(m)
+    lot.forEach((m, i) => {
+      const off = (i - (lot.length - 1) / 2) * BESIDE
+      for (const k of [m.k, m.k + 1]) m.g.points[k] = { ...m.g.points[k], [m.axis]: m.at + off }
+    })
+  }
 }
 function exitPoint(n, from, to, gap) {
   const dx = to.x - from.x
@@ -2493,18 +2812,21 @@ function openBeside(parentId, d) {
   const at = d.rect ? frameToWorld(parentId, d.rect.x + d.rect.w, d.rect.y + d.rect.h / 2) : { x: parent.x + parent.w, y: parent.y + 40 }
   // a link to a place already on the canvas: a line to that page, not a second one
   const there = pageAt(d.url, parent)
-  if (there) return joinTo(parentId, there.id, d, at)
+  if (there) return joinTo(parentId, there.id, d)
   // a link to a place closed into a slip on the canvas: it opens there again
   const slip = Object.values(state.nodes).find(n => n.type === 'ghost' && atPlace(n, d.url))
-  if (slip) return joinTo(parentId, reopen(slip.id), d, at)
-  // a link whose address is a page's on the canvas but for what follows its
-  // `?` (a ?ref=…, or a different search): only the page can say whether it
-  // is that place. It loads unseen until it has (or for a moment at most),
-  // then is laid down, or its line goes to the page that is there.
-  if (Object.values(state.nodes).some(n => n.type === 'page' && n.id !== parentId && !n.unsure && samePlace(noQuery(n.url), noQuery(d.url)))) {
+  if (slip) return joinTo(parentId, reopen(slip.id), d)
+  // a link whose address is a page's on the canvas but for words its `?`
+  // adds or leaves out (a ?ref=…): only the page can say whether it is that
+  // place. It loads unseen until it has (or for a moment at most), then is
+  // laid down, or its line goes to the page that is there; its link shows it
+  // was followed at once. (One that asks the same thing with another answer,
+  // ?id=2 for ?id=1, is another place: laid down at once.)
+  if (Object.values(state.nodes).some(n => n.type === 'page' && n.id !== parentId && !n.unsure && mayBe(n.url, d.url))) {
     const id = addNode({ type: 'page', url: d.url, title: d.text || '', x: parent.x, y: parent.y, ...pageSize(), unsure: true }).id
     views.get(id).el.classList.add('unsure')
     unsure.set(id, { parentId, d, at, wait: setTimeout(() => settle(id), UNSURE_MS) })
+    if (d.req) post(parentId, { type: 'track', child: id, req: d.req, link: true })
     return id
   }
   return layBeside(parentId, d, at)
@@ -2512,6 +2834,16 @@ function openBeside(parentId, d) {
 const UNSURE_MS = 2500 // how long a page may take to say where it is before it is laid down anyway
 const unsure = new Map() // id -> { parentId, d, at, wait }: pages loading unseen until they say where they are
 const noQuery = url => url.split(/[?#]/)[0]
+// Whether an address may be a place on the canvas (`url`) for all the address
+// says: the same path, and every word of its `?` either one there too with
+// the same value, or one of them only (added or left out).
+function mayBe(url, link) {
+  if (!samePlace(noQuery(url), noQuery(link))) return false
+  const asked = u => { try { return new URL(u).searchParams } catch { return new URLSearchParams() } }
+  const a = asked(url)
+  const b = asked(link)
+  return [...a.keys()].every(k => !b.has(k) || b.getAll(k).join() === a.getAll(k).join())
+}
 // The page has said where it is (or taken too long to): into the canvas.
 function settle(id) {
   const u = unsure.get(id)
@@ -2524,15 +2856,16 @@ function settle(id) {
   views.get(id).el.classList.remove('unsure')
   const there = Object.values(state.nodes).find(o => o.type === 'page' && o.id !== id && !o.unsure && [n.url, n.canonical].some(url => url && atPlace(o, url)))
   if (!there) return layBeside(u.parentId, u.d, u.at, id)
+  post(u.parentId, { type: 'untrack', child: id }) // (its link's mark goes to the page there)
   drop(id)
-  joinTo(u.parentId, there.id, u.d, u.at)
+  joinTo(u.parentId, there.id, u.d)
 }
 // A link to a page already on the canvas: a line to it (one line between two
 // pages, whichever way it was first walked), and you go there.
-function joinTo(parentId, toId, d, at) {
+function joinTo(parentId, toId, d) {
   const parent = state.nodes[parentId]
   if (!state.edges.some(e => (e.from === parentId && e.to === toId) || (e.from === toId && e.to === parentId))) {
-    addEdge({ from: parentId, to: toId, kind: 'link', url: d.url, fromUrl: parent.url, linkText: d.text || undefined, linkY: Math.round(at.y - parent.y), joins: true })
+    addEdge({ from: parentId, to: toId, kind: 'link', url: d.url, fromUrl: parent.url, linkText: d.text || undefined, joins: true })
     commit({ kind: 'link', from: parentId, node: toId, url: d.url })
   }
   if (d.req && state.edges.some(e => e.from === parentId && e.to === toId)) post(parentId, { type: 'track', child: toId, req: d.req, link: true })
@@ -2547,7 +2880,7 @@ function layBeside(parentId, d, at, id) {
   if (parent.type === 'page') cameFrom.set(d.url, tellFrom(d.url, parent.url))
   const child = id ? Object.assign(state.nodes[id], { x: spot.x, y: spot.y }) : addNode({ type: 'page', url: d.url, title: d.text || '', ...spot })
   if (id) place(child)
-  addEdge({ from: parentId, to: child.id, kind: 'link', url: d.url, fromUrl: parent.url, linkText: d.text || undefined, linkY: Math.round(at.y - parent.y) })
+  addEdge({ from: parentId, to: child.id, kind: 'link', url: d.url, fromUrl: parent.url, linkText: d.text || undefined })
   gather(walkOf(child.id)) // (where there is room now, what was pushed out comes back in)
   if (d.req) post(parentId, { type: 'track', child: child.id, req: d.req, link: true })
   layDown(child.id, at)
@@ -2556,7 +2889,7 @@ function layBeside(parentId, d, at, id) {
     focusNode(child.id, { toggle: false })
   }
   commit({ kind: 'open-beside', node: child.id, from: parentId, url: d.url, link: d.text || undefined })
-  teach('clip', 'C cuts from any page')
+  teach('clip', 'C clips from any page')
   return child.id
 }
 
@@ -2566,9 +2899,57 @@ function layBeside(parentId, d, at, id) {
 let cutting = false
 function cutWith(on) {
   cutting = on
+  if (on && writing) writeWith(false) // (one tool in hand)
+  document.body.classList.toggle('clipping', on) // (its tool lit: style.css)
   for (const [id, v] of views) if (v.frame && v.docReady) post(id, { type: on ? 'clip-start' : 'clip-stop', quiet: true })
 }
 const startClip = () => cutWith(!cutting) // (as C)
+
+// ----------------------------------------------- your copy of a page
+// The pencil (W) is one tool, as the ✂ is: picked up, every page is paper you
+// write on (inject.js writeOn): retype its words, strike out (⌘⇧X), mark
+// (⌘⇧H), make a link of your own from words you chose (⌘K: to a page on the
+// canvas or an address). What you change is your copy of the page: kept with
+// it (n.edits: each block you changed, as it now is) and put back each time
+// it loads. Its head says so, and lets you look at the original (n.original)
+// and back. The page on the web is as it was.
+let writing = false
+function writeWith(on) {
+  writing = on
+  if (on && cutting) cutWith(false) // (one tool in hand)
+  document.body.classList.toggle('writing', on)
+  for (const [id, v] of views) if (v.frame && v.docReady) post(id, { type: 'write', on })
+}
+// what a page you changed is, as you made it (unless you are looking at the original)
+function putYoursBack(id) {
+  const n = state.nodes[id]
+  if (n?.edits && !n.original) post(id, { type: 'yours', changes: n.edits })
+}
+function lookAt(id, original) {
+  const n = state.nodes[id]
+  n.original = original || undefined
+  updateName(id)
+  save()
+  reload(id) // (as it is on the web, or as you made it)
+}
+// ⌘K in a page, words chosen: where they link to (the go box, choosing a place on
+// the canvas or typing an address); the link is put in your copy, and a line
+// goes from the page to that place, as a link you followed would, yours
+let linking = null // the page whose words are being linked
+function linkFrom(id) {
+  if (state.nodes[id]?.type !== 'page') return
+  linking = id
+  openBar()
+}
+function linkWords(id, url, toId) {
+  const n = state.nodes[id]
+  post(id, { type: 'link-words', url })
+  if (toId && toId !== id && !state.edges.some(e => (e.from === id && e.to === toId) || (e.from === toId && e.to === id))) {
+    addEdge({ from: id, to: toId, kind: 'link', url, fromUrl: n.url, joins: true, own: true })
+    commit({ kind: 'link', from: id, node: toId, url, own: true })
+  }
+  setTimeout(() => markTaken(id), 300) // (its line from where the words are)
+}
 
 // A note is put anywhere: the note picked up (the note below), the next click
 // puts it there, stuck to the page or piece under it (at that spot) or on the
@@ -2579,7 +2960,7 @@ function placeNote(on) {
   document.body.classList.toggle('placing-note', on)
 }
 addEventListener('pointerdown', e => {
-  if (!placingNote || e.button !== 0 || e.target.closest('#hud')) return
+  if (!placingNote || e.button !== 0 || e.target.closest('#tools')) return
   e.preventDefault()
   e.stopPropagation()
   placeNote(false)
@@ -2601,7 +2982,7 @@ function takeOut(sourceId, data, rect, size, { stay } = {}) {
   const spot = spotFrom(src, size, from.y)
   spot.x += byHand(HAND / 2) // (set down by hand, as a page is)
   spot.y += byHand(HAND / 2)
-  const node = addNode({ url: src.url, title: src.title, favicon: src.favicon, tape: COLOUR.test(src.bg) ? src.bg : undefined, ...data, ...spot })
+  const node = addNode({ url: src.url, title: src.title, favicon: src.favicon, ...data, ...spot })
   addEdge({ from: sourceId, to: node.id, kind: 'clip', fromUrl: src.url, selector: data.selector })
   if (data.selector) post(sourceId, { type: 'track', child: node.id, selector: data.selector })
   if (rect) liftFrom(node.id, from)
@@ -2612,7 +2993,7 @@ function takeOut(sourceId, data, rect, size, { stay } = {}) {
   }
   commit({ kind: 'take', node: node.id, as: data.type, from: sourceId, url: src.url, text: data.text?.slice(0, 200) })
   if (stay) teach('held', 'let go of ⌥ to stop')
-  else if (data.selector) teach('hold', '⌥-click cuts too')
+  else if (data.selector) teach('hold', '⌥-click clips too')
   else teach('note', 'N adds a note')
   return node
 }
@@ -2686,11 +3067,13 @@ function nodePointerDown(e, id) {
   if (n.type === 'note' && document.activeElement === views.get(id).text) return
   e.preventDefault()
   e.stopPropagation()
+  const slash = cam.z >= OVERVIEW_Z && e.target.closest('.sep[data-dir]')
+  if (slash) return showPlaces(id, slash)
   const door = n.type === 'note' || cam.z >= OVERVIEW_Z ? e.target.closest('.up, .door') : null // a way up from any page big enough to read (zoomed out, a name moves its page)
   beginGesture(e, { kind: 'move', node: id, x0: n.x, y0: n.y, to: door?.dataset.url })
 }
 function nodeDoubleClick(e, id) {
-  if (e.target.closest('.chip, .door') || (cam.z >= OVERVIEW_Z && e.target.closest('.up'))) return // (a way up, where the levels are)
+  if (e.target.closest('.chip, .door, .sep') || (cam.z >= OVERVIEW_Z && e.target.closest('.up'))) return // (a way up, where the levels are)
   const n = state.nodes[id]
   if (e.target.closest('.bar') || n.type === 'image' || cam.z < OVERVIEW_Z) focusNode(id)
 }
@@ -2790,11 +3173,6 @@ addEventListener('pointerup', e => {
   }
   const moved = state.nodes[g.node]
   if (g.moved && g.kind === 'move' && moved?.type === 'note') draggedTilt(moved, g, e)
-  if (g.moved && g.kind === 'move' && moved?.type === 'page') {
-    moved.pin = Math.round((0.25 + 0.5 * Math.random()) * 1000) / 1000 // pinned again, by hand
-    place(moved)
-    drawEdges()
-  }
   if (g.moved && g.kind === 'move' && moved?.type === 'note' && !moved.url) {
     const target = underNote(moved)
     if (target) {
@@ -2977,6 +3355,79 @@ addEventListener('pointerdown', e => {
   beginGesture(e, { kind: 'pan' })
 }, true)
 
+// ------------------------------------------------- what else is in a folder
+
+// A slash in a page's address, pressed: what the folder before it holds, as
+// a file explorer shows a folder: what the folder's own page links to under
+// it (inject.js "places"), each one step in, and the page itself, marked. A
+// click goes there (climb: the page there, if it is on the canvas, else
+// beside). The folder's page is read as it is when it is on the canvas and
+// loaded (what its scripts built included); otherwise the page pressed in
+// fetches it, as text only. What a folder's page holds is kept for the
+// session, so the list opens at once with what is kept, and fills in when the
+// page has been read.
+let placesOpen = null // { id, dir, el, at: its slash's place on the screen }
+const folderPages = new Map() // a folder's address -> what its page links to under it (null: being read)
+function showPlaces(id, slash) {
+  closePlaces()
+  const dir = slash.dataset.dir
+  const menu = el('div', 'places')
+  document.body.append(menu)
+  placesOpen = { id, dir, el: menu, at: slash.getBoundingClientRect() }
+  const n = state.nodes[id]
+  const live = [n, pageAt(dir, n)].find(p => p && atPlace(p, dir) && views.get(p.id)?.docReady)
+  const asker = live || (views.get(id)?.docReady && n)
+  if (asker && (live || !folderPages.has(dir))) {
+    if (!folderPages.get(dir)) folderPages.set(dir, null)
+    post(asker.id, { type: 'places', folder: dir, live: !!live })
+  }
+  listPlaces()
+}
+function listPlaces() {
+  const { id, dir, el: menu } = placesOpen
+  const n = state.nodes[id]
+  const held = folderPages.get(dir)
+  const step = rest => rest.split(/[/?#]/)[0] // one step in: to the next slash
+  const inside = new Map() // name -> address, one step in from `dir`
+  for (const url of [...(held || []), n.url]) {
+    if (!url.toLowerCase().startsWith(dir.toLowerCase())) continue
+    const rest = url.slice(dir.length)
+    const name = step(rest)
+    if (!name) continue
+    const folder = rest[name.length] === '/'
+    const key = name + (folder ? '/' : '')
+    if (!inside.has(key)) inside.set(key, dir + key)
+  }
+  const here = step(n.url.slice(dir.length))
+  const scrolled = menu.scrollTop // (kept as rows come in)
+  menu.replaceChildren()
+  for (const [key, url] of [...inside].sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true }))) {
+    const row = el('button', key.replace(/\/$/, '') === here ? 'here' : null, (() => { try { return decodeURIComponent(key) } catch { return key } })())
+    row.title = addressOf(url)
+    row.addEventListener('click', () => (closePlaces(), climb(id, url, false)))
+    menu.append(row)
+  }
+  if (held === null) menu.append(el('div', 'remark', 'looking for more…'))
+  else if (held === undefined) menu.append(el('div', 'remark', 'the page isn’t loaded'))
+  else if (![...inside.keys()].some(key => key.replace(/\/$/, '') !== here)) menu.append(el('div', 'remark', 'nothing else listed here'))
+  menu.scrollTop = scrolled
+  // under its slash, and moved left and up by as much as it would pass the
+  // window's edges (measured at the left, where nothing narrows it)
+  menu.style.left = '0px'
+  const { at } = placesOpen
+  Object.assign(menu.style, {
+    left: `${Math.round(Math.max(0, Math.min(at.left, innerWidth - menu.offsetWidth)))}px`,
+    top: `${Math.round(Math.max(0, Math.min(at.bottom + 4, innerHeight - menu.offsetHeight)))}px`,
+  })
+}
+function closePlaces() {
+  placesOpen?.el.remove()
+  placesOpen = null
+}
+addEventListener('pointerdown', e => placesOpen && !e.target.closest('.places, .sep') && closePlaces(), true)
+addEventListener('keydown', e => e.key === 'Escape' && placesOpen && closePlaces(), true)
+addEventListener('wheel', e => placesOpen && !e.target.closest?.('.places') && closePlaces(), { capture: true, passive: true }) // (a scroll over the list scrolls the list; one anywhere else puts it away)
+
 // ------------------------------------------------------------------ keyboard
 
 // A key press by name: 'c', '[', 'z', 'shift+z',
@@ -2997,6 +3448,8 @@ function keyName(e) {
 const COMMANDS = {
   // the tools are a key each, as at a desk: C the ✂, N a note, / where to go
   c: { run: () => cutWith(!cutting) },
+  w: { run: () => writeWith(!writing) },
+  'mod+k': { typing: true, run: from => linkFrom(from || selected) },
   n: { run: () => placeNote(!placingNote) },
   '/': { run: () => openBar() },
   f: { run: from => { const id = pageNear(from); if (id) focusNode(id) } }, // read it (F again: back)
@@ -3093,7 +3546,7 @@ addEventListener('keydown', e => {
     return
   }
   if (e.key === 'Escape' && !document.querySelector('#keys').hidden) return showKeys(false)
-  if (e.key === 'Escape' && (cutting || placingNote)) return cutWith(false), placeNote(false) // a tool put down
+  if (e.key === 'Escape' && (cutting || placingNote || writing)) return cutWith(false), placeNote(false), writeWith(false) // a tool put down
   if (e.key === 'Escape' && linked) return getSelection().removeAllRanges()
 })
 
@@ -3135,7 +3588,10 @@ addEventListener('message', e => {
       if (v.history.at(-2) === d.url) v.history.pop()
       else if (v.history.at(-1) !== d.url) v.history.push(d.url)
       n.url = d.url
-      n.canonical = d.canonical && webOnly(d.canonical) ? d.canonical : undefined
+      // where it says it is, when that is its own path (which of its `?` matters);
+      // one naming another path or site (page 2 calling itself page 1, a copy
+      // naming the original) is a claim about another place, not this one
+      n.canonical = d.canonical && webOnly(d.canonical) && samePlace(noQuery(d.canonical), noQuery(d.url)) ? d.canonical : undefined
       const into = state.edges.find(e => e.to === id && e.kind === 'link' && !e.landed)
       if (into) into.landed = d.url // where its link led (openBeside: is it still there)
       if (unsure.has(id)) settle(id)
@@ -3147,6 +3603,7 @@ addEventListener('message', e => {
       setLoading(id, false)
       if (!v.docReady) {
         v.docReady = true
+        putYoursBack(id)
         teach('beside', '⌘-click opens without going · [ goes back')
         if (v.seek) post(id, { type: 'find', pattern: v.seek }) // words chosen in /, in place of where it was
         else if (v.restored && (n.sx || n.sy)) post(id, { type: 'scroll-to', x: n.sx || 0, y: n.sy || 0 })
@@ -3164,12 +3621,15 @@ addEventListener('message', e => {
     case 'hello': // a page starting is told the canvas's commands, which it hands over when pressed in it
       v.heard = v.listening = true
       if (cutting) post(id, { type: 'clip-start', quiet: true }) // (the ✂ in hand: this page shows what to cut too)
+      if (writing) post(id, { type: 'write', on: true }) // (the pencil in hand: this page is paper too)
       post(id, { type: 'keys', keys: PAGE_KEYS })
       if (id === focused) keysTo(id) // the page you're reading, arrived: the keys it was given while loading
       break
     case 'navigating':
       v.docReady = false
       v.el.classList.remove('cutting') // (the page's ✂ goes with it)
+      // a folder's page it was still reading, which it won't answer: asked again next time
+      for (const [folder, urls] of folderPages) if (urls === null && folder.startsWith(`${new URL(n.url).origin}/`)) folderPages.delete(folder)
       setLoading(id, true)
       break
     case 'took-focus': {
@@ -3212,6 +3672,22 @@ addEventListener('message', e => {
       reveal(d.child)
       pulse(d.child)
       break
+    case 'yours':
+      if (!writing || n.original || !d.changes || typeof d.changes !== 'object') break
+      n.edits = { ...n.edits, ...Object.fromEntries(Object.entries(d.changes).filter(([k, html]) => /^[\d.]*$/.test(k) && typeof html === 'string')) }
+      updateName(id)
+      save()
+      break
+    case 'places': {
+      // what a folder's page links to under it (a page tells only of its own
+      // site; a page script from an older add-on doesn't say which folder:
+      // the one whose list is open)
+      const folder = d.folder ?? placesOpen?.dir
+      if (typeof folder !== 'string' || !folder.startsWith(`${new URL(n.url).origin}/`)) break
+      folderPages.set(folder, Array.isArray(d.urls) ? d.urls.filter(u => typeof u === 'string') : [])
+      if (placesOpen?.dir === folder) listPlaces()
+      break
+    }
     case 'media':
       d.playing ? playing.add(id) : playing.delete(id)
       break
@@ -3392,7 +3868,7 @@ function addImageFile(file, p) {
 
 function setupBar() {
   const heads = bar.querySelector('.heads')
-  heads.append(el('div', 'lead', 'Or start somewhere:'))
+  heads.append(el('div', 'lead', 'or start somewhere:'))
   for (const [label, url] of TRAILHEADS) {
     const b = el('button', null, label)
     b.addEventListener('click', () => go(url))
@@ -3416,6 +3892,8 @@ function setupBar() {
       if (document.activeElement !== input && Object.keys(state.nodes).length) closeBar()
     }, 120),
   )
+  // the tools, each the same as its key, on what the key would act on
+  for (const b of document.querySelectorAll('#tools [data-key]')) b.addEventListener('click', () => COMMANDS[b.dataset.key].run(selected))
   $('#reset').addEventListener('click', reset)
   $('#sound').addEventListener('click', () => setSound(!soundOn))
   $('#sound').classList.toggle('off', !soundOn)
@@ -3424,11 +3902,19 @@ function setupBar() {
 function go(text) {
   input.value = ''
   const c = toWorld(innerWidth / 2, innerHeight / 2)
+  // a place already on the canvas: you go to it (closed into a slip: it opens there again)
+  const url = toUrl(text)
+  const there = pageAt(url, { x: c.x, y: c.y, w: 0, h: 0 })
+  const slip = !there && Object.values(state.nodes).find(n => n.type === 'ghost' && atPlace(n, url))
+  if (there || slip) {
+    closeBar(true)
+    return there ? goToPage(there.id) : reopen(slip.id)
+  }
   // a new walk: in the middle of what you see if that is free, else in the
   // nearest space a page's width clear of everything (forty times the gap
   // between pages of a walk), so it starts a cluster of its own and doesn't
   // read as part of the walk beside it
-  const node = addNode({ type: 'page', url: toUrl(text), title: '', ...spotFree(c.x - pageSize().w / 2, c.y - pageSize().h / 2, pageSize(), Math.max(PLACE.gap, pageSize().w)) })
+  const node = addNode({ type: 'page', url, title: '', ...spotFree(c.x - pageSize().w / 2, c.y - pageSize().h / 2, pageSize(), Math.max(PLACE.gap, pageSize().w)) })
   appear(node.id)
   select(node.id)
   closeBar(true)
@@ -3437,6 +3923,8 @@ function go(text) {
 }
 function openBar() {
   bar.hidden = false
+  bar.classList.toggle('linking', !!linking)
+  input.placeholder = linking ? 'link these words to…' : 'go somewhere'
   bar.classList.toggle('home', !Object.keys(state.nodes).length)
   input.focus()
   input.select()
@@ -3519,11 +4007,13 @@ function showFinds() {
     if (!rows.has(key) || away(f.n) < away(rows.get(key).n)) rows.set(key, f)
   }
   finds = [...rows.values()].slice(0, 7).map(({ n, hit }) => ({ n, hit, go: () => (travel(n.id), hit && seek(n.id, typedIn(q))) }))
+  if (linking) finds = finds.filter(f => f.n.type === 'page' && f.n.id !== linking).map(f => ({ ...f, go: () => ((l => (closeBar(true), linkWords(l, f.n.url, f.n.id)))(linking)) }))
   const bang = bangOf(q)
   if (bang && !bangs) loadBangs().then(list => ((bangList = list), showFinds()))
   const known = bang && bangList[bang[1].toLowerCase()]
-  const label = looksLikeUrl(q) ? `Go to ${q}` : known ? (bang[2] ? `${known[1]}: “${bang[2]}”` : `Go to ${known[1]}`) : `Search the small web for “${q}”`
-  if (q) finds.push({ web: true, go: () => (bang && !bangs ? loadBangs().then(list => ((bangList = list), go(q))) : go(q)), label })
+  const label = looksLikeUrl(q) ? `go to ${q}` : known ? (bang[2] ? `${known[1]}: “${bang[2]}”` : `go to ${known[1]}`) : `search “${q}”`
+  if (q && linking) finds.push({ web: true, go: () => (l => (closeBar(true), linkWords(l, toUrl(q))))(linking), label: looksLikeUrl(q) ? `link to ${q}` : `link to a search for “${q}”` })
+  else if (q) finds.push({ web: true, go: () => (bang && !bangs ? loadBangs().then(list => ((bangList = list), go(q))) : go(q)), label })
   list.replaceChildren(...finds.map((f, i) => {
     const row = el('button', 'find')
     if (f.web) row.append(el('span', 'glyph', looksLikeUrl(q) ? '↗' : '⌕'), el('span', 'name', f.label))
@@ -3582,6 +4072,7 @@ function seek(id, typed) {
 }
 function closeBar(force) {
   if (force || Object.keys(state.nodes).length) bar.hidden = true
+  if (bar.hidden) linking = null
 }
 function refreshChrome() {
   if (!Object.keys(state.nodes).length) openBar()

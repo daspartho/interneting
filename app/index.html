@@ -12,7 +12,7 @@
 
   <div id="bar" hidden>
     <div class="box">
-      <input id="go" type="text" autocomplete="off" spellcheck="false" placeholder="Find anything here, or go somewhere new">
+      <input id="go" type="text" autocomplete="off" spellcheck="false" placeholder="go somewhere">
       <div class="finds"></div>
       <div class="heads"></div>
     </div>
@@ -20,9 +20,25 @@
 
 
 
-  <div id="hud">
-    <button id="reset" title="start over">reset</button>
+  <!-- the tools: words printed on the table, each does what its key does (app.js COMMANDS) -->
+  <div id="tools">
+    <button data-key="/" title="go somewhere (/)">go</button>
+    <button data-key="c" title="clip from a page (C)">clip</button>
+    <button data-key="n" title="a note (N)">note</button>
+    <button data-key="w" title="write on pages: your copy (W)">write</button>
+    <span class="gap"></span>
+    <button data-key="f" title="read it, with what it links round it (F)">read</button>
+    <button data-key="[" title="back along the walk ([)">back</button>
+    <button data-key="]" title="forward along the walk (])">forward</button>
+    <button data-key="l" title="copy its link (L)">link</button>
+    <button data-key="r" title="reload it (R)">reload</button>
+    <button data-key="x" title="close it (X)">close</button>
+    <span class="gap"></span>
+    <button data-key="z" title="undo (Z)">undo</button>
+    <button data-key="shift+z" title="redo (⇧Z)">redo</button>
+    <span class="gap"></span>
     <button id="sound" title="sounds on">sound</button>
+    <button id="reset" title="start over">reset</button>
     <button id="help" title="keys (?)">?</button>
   </div>
 
@@ -44,12 +60,12 @@
       <p class="source"><a href="https://github.com/daspartho/interneting">source</a> · <a href="mailto:hi@partho.world">hi@partho.world</a></p>
     </div>
   </div>
-  </div>
 
   <dl id="keys" hidden>
-      <dt>C</dt><dd>cut</dd>
+      <dt>C</dt><dd>clip</dd>
       <dt>N</dt><dd>note</dd>
-      <dt>/</dt><dd>search</dd>
+      <dt>W</dt><dd>write on a page (⌘K links words)</dd>
+      <dt>/</dt><dd>go somewhere</dd>
       <dt>F</dt><dd>focus</dd>
       <dt>R</dt><dd>reload</dd>
       <dt>X</dt><dd>close</dd>

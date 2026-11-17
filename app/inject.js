@@ -66,13 +66,79 @@
   // its tab on the canvas is made of.
   // (Where the two hardly differ, as when a page's dark is drawn by
   // something other than its body, the ink is black or white, whichever reads.)
+  // Its colour is what is painted across the top of it: the first thing, from
+  // the front back, under the middle of its top edge, that spans most of the
+  // window and has a colour of its own (a page often paints it on something
+  // inside its body, not on the body); else its body's, else white.
   function paper() {
     const s = [document.body, document.documentElement].filter(Boolean).map(e => getComputedStyle(e))
-    const bg = s.map(x => x.backgroundColor).find(c => !/,\s*0\)$|^transparent$/.test(c)) || 'rgb(255, 255, 255)'
+    const solid = c => c && alphaOf(c) > 0
+    const across = document.elementsFromPoint(innerWidth / 2, 2).find(e => e.getBoundingClientRect().width >= innerWidth * 0.9 && solid(getComputedStyle(e).backgroundColor))
+    const bg = (across && getComputedStyle(across).backgroundColor) || s.map(x => x.backgroundColor).find(solid) || 'rgb(255, 255, 255)'
     const light = c => { const [r, g, b] = (c.match(/[\d.]+/g) || []).map(Number).map(v => ((v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)); return 0.2126 * r + 0.7152 * g + 0.0722 * b }
     const contrast = (a, b) => (Math.max(light(a), light(b)) + 0.05) / (Math.min(light(a), light(b)) + 0.05)
     const ink = s[0]?.color && contrast(bg, s[0].color) >= 4.5 ? s[0].color : light(bg) > 0.18 ? 'rgb(29, 29, 31)' : 'rgb(255, 255, 255)'
     return { bg, ink }
+  }
+  // The page's canvas filled with its paper, so that when the page is pulled
+  // past its top (the elastic pull) the strip that opens, which the browser
+  // fills with the canvas's colour alone, is the head's colour. The page looks
+  // as it did: what painted the canvas (html's background if it has one, else
+  // body's, as a browser takes it) is moved onto html as image layers, ending
+  // in a solid layer of that colour (over the frame's own colour where it is
+  // see-through: the browser's canvas colour), and only the colour under them
+  // all is the paper. Done in a stylesheet of ours that isn't in the page's
+  // DOM; `read` gives the paper, read with the canvas as the page left it.
+  const canvasFill = new CSSStyleSheet()
+  function fillCanvas(read) {
+    canvasFill.replaceSync('')
+    const got = read()
+    if (inner || !document.body) return got
+    const own = s => s.backgroundImage !== 'none' || alphaOf(s.backgroundColor) > 0
+    const fromBody = !own(getComputedStyle(document.documentElement))
+    const s = getComputedStyle(fromBody ? document.body : document.documentElement)
+    const alpha = alphaOf(s.backgroundColor)
+    if (!document.adoptedStyleSheets.includes(canvasFill)) document.adoptedStyleSheets = [...document.adoptedStyleSheets, canvasFill]
+    // the colour the browser gives a canvas the page leaves see-through (white,
+    // or dark where the page asks for a dark scheme)
+    canvasFill.replaceSync(':root{background-color:Canvas!important}')
+    const under = getComputedStyle(document.documentElement).backgroundColor
+    canvasFill.replaceSync('')
+    if (alpha === 1 ? s.backgroundColor === got.bg : alpha === 0 && under === got.bg) return got
+    // each computed list, as long as the list of images, then one value more for each solid layer
+    const solid = [...(alpha ? [s.backgroundColor] : []), ...(alpha < 1 ? [under] : [])]
+    const images = layersOf(s.backgroundImage)
+    const list = (name, value) => {
+      const own = layersOf(s.getPropertyValue(`background-${name}`))
+      return `background-${name}:${[...images.map((_, i) => own[i % own.length]), ...solid.map(() => value)].join(',')}!important`
+    }
+    const rules = [
+      `background-image:${[...images, ...solid.map(c => `linear-gradient(${c}, ${c})`)].join(',')}!important`,
+      list('repeat', 'repeat'), list('size', 'auto'), list('position', '0% 0%'), list('attachment', 'scroll'),
+      list('origin', 'padding-box'), list('clip', 'border-box'), list('blend-mode', 'normal'),
+      `background-color:${got.bg}!important`,
+    ]
+    // (the body's own, once on html, isn't painted twice)
+    canvasFill.replaceSync(`html{${rules.join(';')}}${fromBody ? 'body{background:none transparent!important}' : ''}`)
+    return got
+  }
+  // A computed list of background layers, split at its commas (not those inside brackets or quotes).
+  function layersOf(value) {
+    const layers = ['']
+    let depth = 0
+    let quote = ''
+    for (const c of value) {
+      if (quote) quote = c === quote ? '' : quote
+      else if (c === '"' || c === "'") quote = c
+      else if (c === '(') depth++
+      else if (c === ')') depth--
+      else if (c === ',' && !depth) {
+        layers.push('')
+        continue
+      }
+      layers[layers.length - 1] += c
+    }
+    return layers.map(l => l.trim())
   }
   // The place the page says it is (its rel=canonical), if it says one: a page
   // reached by an address with more on it (?ref=…, ?utm_…) is still that place.
@@ -87,7 +153,7 @@
   }
   let lastMeta = ''
   function meta() {
-    const info = { url: here(), title: document.title || '', favicon: favicon(), canonical: canonical(), ...paper() }
+    const info = { url: here(), title: document.title || '', favicon: favicon(), canonical: canonical(), ...fillCanvas(paper) }
     if (document.readyState !== 'loading') tellText() // its document is whole, it has loaded, or it moved within itself
     const p = player()
     if (p) info.player = p
@@ -359,7 +425,7 @@
     if (styled.has(d)) return
     styled.add(d)
     const style = d.createElement('style')
-    style.textContent = `[data-cb-trail]{background-color:rgba(${TRAIL},.15)!important;border-radius:3px;box-shadow:0 0 0 2px rgba(${TRAIL},.15)!important;-webkit-box-decoration-break:clone;box-decoration-break:clone;transition:background-color .25s,box-shadow .25s}
+    style.textContent = `[data-cb-trail]{border-radius:3px;-webkit-box-decoration-break:clone;box-decoration-break:clone;transition:background-color .25s,box-shadow .25s}
 [data-cb-trail][data-cb-flash]{background-color:rgba(${TRAIL},.34)!important;box-shadow:0 0 0 3px rgba(${TRAIL},.34)!important}
 ::highlight(cb-found){background-color:rgba(${TRAIL},.34)}`
     d.documentElement.append(style)
@@ -462,6 +528,77 @@
     if (held) drawHeld() // what's framed may just have been cut
   }
 
+  // ------------------------------------------------ your copy of a page
+
+  // With the pencil in hand the page is paper you write on: its words can be
+  // retyped, struck out (⌘⇧X), marked (⌘⇧H), made into links of your own
+  // (⌘K: the canvas asks where to). What you change is your copy: each block
+  // you changed (a paragraph, a heading, an item…) is told to the canvas as
+  // it now is, by where it is in the page (`pathOf`), and put back each time
+  // the page loads (yours); the page on the web is as it was.
+  const BLOCK = /^(P|LI|H[1-6]|BLOCKQUOTE|PRE|TD|TH|DD|DT|FIGCAPTION|CAPTION|SUMMARY|LABEL)$/
+  const blockOf = node => {
+    for (let el = node.nodeType === 1 ? node : node.parentElement; el && el !== document.body; el = el.parentElement) if (BLOCK.test(el.tagName) || getComputedStyle(el).display === 'block') return el
+    return document.body
+  }
+  const pathOf = el => {
+    const path = []
+    for (; el && el !== document.body; el = el.parentElement) path.unshift([...el.parentElement.children].indexOf(el))
+    return path.join('.')
+  }
+  const atPath = path => (path ? path.split('.') : []).reduce((el, i) => el?.children[Number(i)], document.body)
+  let watching = null // the watch on what changes while the pencil is in hand
+  let keptRange = null
+  function writeOn(on) {
+    if (inner || !document.body) return
+    document.designMode = on ? 'on' : 'off'
+    if (!on) return watching?.disconnect(), (watching = null)
+    if (watching) return
+    const changed = new Set()
+    let telling = 0
+    watching = new MutationObserver(list => {
+      for (const m of list) if (!m.target.closest?.('[data-cb-ours]')) changed.add(blockOf(m.target))
+      clearTimeout(telling)
+      telling = setTimeout(() => {
+        const changes = {}
+        for (const el of changed) if (el.isConnected && el !== document.body) changes[pathOf(el)] = el.innerHTML // (never the whole page: what the canvas itself puts in it lands there)
+        changed.clear()
+        send('yours', { changes })
+      }, 400)
+    })
+    watching.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['style', 'href'] })
+  }
+  // the keys a pen has: ⌘⇧X strikes out, ⌘⇧H marks
+  addEventListener('keydown', e => {
+    if (document.designMode !== 'on' || !(e.metaKey || e.ctrlKey) || !e.shiftKey) return
+    if (e.code === 'KeyX') document.execCommand('strikeThrough')
+    else if (e.code === 'KeyH') document.execCommand('hiliteColor', false, 'rgba(255, 214, 0, 0.55)')
+    else return
+    e.preventDefault()
+    e.stopImmediatePropagation()
+  }, true)
+  // the words chosen, kept while the canvas asks where they link to (the keys go to it meanwhile)
+  addEventListener('selectionchange', () => {
+    const sel = getSelection()
+    if (document.designMode === 'on' && sel.rangeCount && !sel.isCollapsed) keptRange = sel.getRangeAt(0).cloneRange()
+  })
+  function linkWords(url) {
+    if (!keptRange) return
+    const sel = getSelection()
+    sel.removeAllRanges()
+    sel.addRange(keptRange)
+    document.execCommand('createLink', false, url)
+    keptRange = null
+  }
+  // your copy, put back
+  function yours(changes) {
+    if (inner) return
+    for (const [path, html] of Object.entries(changes || {})) {
+      const el = atPath(path)
+      if (el && el.innerHTML !== html) el.innerHTML = html
+    }
+  }
+
   // What a thing on the canvas came from. A link followed is tinted; hovered,
   // its tint deepens. A piece cut out leaves a cut line round where it was,
   // as on a pattern, always (one line round all of it, as it was cut, however
@@ -539,6 +676,46 @@
     if (d?.cb !== 1 || d.type !== 'keys' || event.source !== parent) return
     commands = d.keys
     for (const f of document.querySelectorAll('frame, iframe')) if (f.contentWindow) tellKeys(f.contentWindow)
+  })
+  // What a folder of this site holds, for the canvas's address (a slash
+  // pressed): what the folder's own page links to under it (on a small site a
+  // folder's page is its index: a blog's list, a directory listing). Read
+  // from this page as it is when it is the folder's page (`live`: the canvas
+  // says so), else fetched, as text only: one page per
+  // press and no link followed further, so a press puts no load on a small
+  // site and can't run away on a large one. Only this page's own origin can
+  // be read from here.
+  const FOLDER_PAGE = 1 << 20 // bytes of a folder's page read at most: far more than a folder's index page needs, and a bound on what one press reads
+  const ours = (u, base = here()) => { try { const r = new URL(u, base); return r.origin === new URL(here()).origin ? noHash(r.href) : null } catch { return null } } // an address on this site, or null
+  // What a page of this site links to, read as HTML (and only if it is), up to FOLDER_PAGE bytes.
+  async function linksOf(url) {
+    try {
+      const r = await originalFetch.call(window, url, { credentials: 'same-origin' }) // (the browser's own: not one the page put in its place)
+      if (!r.ok || !/^text\/html/i.test(r.headers.get('content-type') || '')) return []
+      const reader = r.body.getReader()
+      const chunks = []
+      for (let size = 0; size < FOLDER_PAGE; ) {
+        const { done, value } = await reader.read()
+        if (done) break
+        chunks.push(value)
+        size += value.length
+      }
+      reader.cancel()
+      const doc = new DOMParser().parseFromString(new TextDecoder().decode(await new Blob(chunks).arrayBuffer()), 'text/html')
+      const base = ours(doc.querySelector('base[href]')?.getAttribute('href') || r.url, r.url) || r.url
+      return [...doc.querySelectorAll('a[href]')].map(a => ours(a.getAttribute('href'), base))
+    } catch {
+      return []
+    }
+  }
+  // The canvas asks for a folder (its address, ending in its slash).
+  addEventListener('message', async event => {
+    const d = event.data
+    if (d?.cb !== 1 || d.type !== 'places' || typeof d.folder !== 'string' || event.origin !== APP || event.source !== parent) return
+    const folder = ours(d.folder)
+    if (!folder) return
+    const links = d.live ? [...document.links].map(a => ours(toReal(a.href))) : await linksOf(folder)
+    send('places', { folder: d.folder, urls: [...new Set(links)].filter(u => u?.toLowerCase().startsWith(folder.toLowerCase())) })
   })
   send('hello')
   // A key press by name, as the canvas names them (app.js keyName): 'c', 'mod+z',
@@ -2037,6 +2214,9 @@
     } else if (d.type === 'flash') {
       flash(d.child, d.on)
     } else if (d.type === 'reveal') tracked.get(d.child)?.[0].scrollIntoView({ behavior: 'smooth', block: 'center' })
+    else if (d.type === 'write') writeOn(d.on)
+    else if (d.type === 'yours') yours(d.changes)
+    else if (d.type === 'link-words') linkWords(d.url)
     else if (d.type === 'clip-start') startClip(d.quiet)
     else if (d.type === 'clip-stop') stopClip()
     else if (d.type === 'snapshot') whenStill(ok => send('snapshot', ok ? snapshot() : { busy: true }))

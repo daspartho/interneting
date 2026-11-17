@@ -2,15 +2,14 @@
 @font-face { font-family: "DM Mono"; src: url(fonts/dm-mono-500.woff2) format("woff2"); font-weight: 500; font-display: swap; }
 :root {
   --sq: 37.795px; /* a square of the mat: a centimetre at 100% (app.js SQ); sizes on the table are in it */
-  --tab-h: calc(var(--sq) * 0.75); /* a page's head: its pin, its title and address printed (app.js NAME) */
-  --side: 9px; /* a page's paper at its sides and foot (app.js PRINT) */
+  --tab-h: calc(var(--sq) * 0.75); /* a page's head: its icon, its title and address (app.js NAME) */
   --print: #fffefb; /* the paper a page is printed on */
   /* one light, warm surface: paper, a place to collect things from the web */
   color-scheme: light;
   --bg: #f4f0e8;
   --warm: 90, 78, 65; /* shadows, edges, threads' shade: warm grey-brown, never black */
   --mono: "DM Mono", ui-monospace, "SF Mono", Menlo, monospace; /* what is printed: addresses, sources */
-  --thread: #93352b; /* a link followed: a thread pin to pin, in its walk's colour (app.js LINES; this, the first) */
+  --thread: #e2553f; /* a link followed: a thread pin to pin, in its walk's colour (app.js LINES; this, the first) */
   --cotton: #a39276; /* a piece cut from a page: a linen thread back to it, lighter than the red */
   --card: #ffffff;
   --text: #1d1d1f;
@@ -84,17 +83,24 @@ body.busy, body.busy * { -webkit-user-select: none; user-select: none; }
 
 /* ------------------------------------------------------------------ lines */
 
-/* A link followed is a thread wound from pin to pin, a cut piece a lighter
-   one back to its page (app.js renderEdges): over the board, under what's
-   on it; its shade falls on the board below it. */
-#edges { position: absolute; left: 0; top: 0; z-index: 0; width: 1px; height: 1px; overflow: visible; pointer-events: none; }
-#edges path { fill: none; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; transition: stroke 0.2s; }
-#edges .line { stroke: var(--thread); stroke-width: 1.6; }
-#edges .shade { stroke: rgba(var(--warm), 0.2); stroke-width: 2.4; translate: 2px 3px; }
-#edges .clip .line { stroke: var(--cotton); stroke-width: 1.3; }
+/* A link followed is a line, as on a train map, a cut piece a lighter one
+   back to its page (app.js geometry): on top of everything, as wide as ink
+   on the table is, so it grows and shrinks with the board as you zoom. */
+#edges { position: absolute; left: 0; top: 0; z-index: 2147483000; width: 1px; height: 1px; overflow: visible; pointer-events: none; }
+#edges path { fill: none; stroke-linecap: round; stroke-linejoin: round; transition: stroke 0.2s; }
+/* lines as on a train map, on top: each walk's in its colour, a casing so it reads across anything, a station where it arrives */
+/* drawn as with a coloured felt pen: ink, a little see-through, darker where lines cross; turning sharp */
+#edges g { mix-blend-mode: multiply; }
+#edges .line { stroke: var(--thread); stroke-width: 3; opacity: 0.88; }
+#edges .head { fill: none; stroke: var(--thread); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; } /* an open arrowhead in the line's own stroke */
+#edges .pass { r: 3.5px; fill: var(--thread); stroke: var(--thread); stroke-width: 3; } /* where a line starts: a solid point, as a line on a transit map starts at a stop */
+#edges .pass.open { r: 5px; fill: var(--bg); } /* a slip the line passes through: an open point */
+#edges .clip .pass { fill: var(--cotton); stroke: var(--cotton); }
+#edges .clip .head { stroke: var(--cotton); }
+#edges .clip .line { stroke: var(--cotton); stroke-width: 2; }
 /* what's under the pointer: its threads drawn firmer, each in its own colour */
-#edges .hot .line, #edges g:hover .line { stroke-width: 2.2; }
-#edges .clip.hot .line, #edges .clip:hover .line { stroke: #8a7a5f; }
+#edges g:hover .line { stroke-width: 4.5; } /* a line lights up only when it is pointed at */
+#edges .clip:hover .line { stroke: #8a7a5f; }
 #edges .way { stroke: transparent; stroke-width: 14; pointer-events: stroke; cursor: pointer; } /* a thread is a way to its other end (app.js): easy to take, 14 px across */
 
 /* ------------------------------------------------------------------ nodes */
@@ -127,7 +133,7 @@ body.busy, body.busy * { -webkit-user-select: none; user-select: none; }
 .page { box-shadow: none; background: var(--print); }
 .page::before { content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none; box-shadow: var(--paper); clip-path: inset(0 -200px -200px -200px); transition: box-shadow 0.2s; }
 .page.lifted::before { box-shadow: var(--carried); transition: box-shadow 0.12s; }
-.page .body { position: absolute; inset: 0 var(--side) var(--side); overflow: hidden; background: #fff; box-shadow: 0 0 0 0.5px rgba(var(--warm), 0.12); } /* the site, printed within the paper */
+.page .body { position: absolute; inset: 0; overflow: hidden; background: var(--tab, #fff); } /* the site, under its head with nothing between (the same colour flows on) */
 .page .body iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: #fff; color-scheme: normal; }
 .page .body iframe.still { pointer-events: none; } /* a touch wakes the page instead */
 .page.loading .body::before {
@@ -162,7 +168,8 @@ body.busy, body.busy * { -webkit-user-select: none; user-select: none; }
   position: absolute;
   left: 0;
   right: 0;
-  bottom: 100%;
+  bottom: calc(100% - 1px); /* (down over the page's top edge by a pixel: no seam between them at any zoom) */
+  z-index: 1;
   min-height: var(--tab-h);
   padding: 4px 9px;
   box-sizing: border-box;
@@ -170,49 +177,38 @@ body.busy, body.busy * { -webkit-user-select: none; user-select: none; }
   align-items: center;
   gap: 7px;
   min-width: 0;
-  background: var(--print);
+  background: var(--tab, var(--print)); /* the page's own colour (app.js paintTab) */
   box-shadow: var(--paper);
   clip-path: inset(-200px -200px 0 -200px);
   font: 10.5px/1.3 var(--mono);
-  color: rgba(var(--warm), 0.82);
+  color: var(--tab-ink, rgba(var(--warm), 0.82));
   white-space: nowrap;
   -webkit-user-select: none; user-select: none;
   cursor: grab;
 }
 .lifted > .bar { box-shadow: var(--carried); }
-/* the pin: the site's icon on a domed head in the page's colour, pushed into the board */
-.pin {
-  flex: none;
-  position: relative;
-  width: 17px;
-  height: 17px;
-  order: 1;
-  translate: calc((var(--tab-at, 0.5) - 0.5) * var(--sq)) 0; /* pushed in at the middle of the head, by hand: a little either side (app.js tabAt, pinOf) */
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  background: radial-gradient(circle at 35% 30%, rgba(255, 255, 255, 0.8), rgba(255, 255, 255, 0) 46%), var(--tab, #e8e2d6);
-  box-shadow: inset 0 -1.5px 2.5px rgba(0, 0, 0, 0.26), 0 0 0 0.5px rgba(0, 0, 0, 0.28), 1.5px 2.5px 2px rgba(var(--warm), 0.4);
-  transition: transform 0.3s cubic-bezier(0.3, 1.6, 0.5, 1), box-shadow 0.3s cubic-bezier(0.3, 1.6, 0.5, 1), translate 0.3s var(--ease); /* (set down, pushed in at its new spot) */
-}
-.pin .fav { width: 11px; height: 11px; border-radius: 2px; }
-/* carried: the pin is out, in your fingers, with the page; set down, it's pushed back in */
-.lifted > .bar .pin { transform: translate(-3px, -12px); box-shadow: inset 0 -1.5px 2.5px rgba(0, 0, 0, 0.26), 0 0 0 0.5px rgba(0, 0, 0, 0.28), 6px 13px 7px rgba(var(--warm), 0.3); transition: transform 0.12s var(--ease), box-shadow 0.12s; }
 /* the address is the page's name */
 /* the title in the half left of the pin, the address in the half right of it: each ends in … if it can't fit (the whole address on hover) */
 .bar .title { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.bar .address { order: 2; flex: 1 1 0; text-align: right; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: rgba(var(--warm), 0.62); }
+.bar .address { order: 2; flex: 1 1 0; text-align: right; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--tab-ink, rgba(var(--warm), 0.62)); }
 .bar .address.chosen { color: #2b241c; -webkit-user-select: text; user-select: text; cursor: text; }
 .bar .address.chosen::selection { background: rgba(var(--warm), 0.22); }
-/* each level above the page being read is a place (the site, a folder): pointing at one lights it, as a path bar does; a click goes up to it */
-body:not(.overview) .bar .address .up { cursor: pointer; transition: background-color 0.12s; }
-body:not(.overview) .bar .address .up:hover { background: rgba(var(--warm), 0.12); }
+/* each part of the address above the page being read is a place (the site, a folder): a click goes to it; between them the slashes (app.js addressParts) */
+.bar .address .part { padding: 0 3px; }
+.bar .address :is(.up, .sep) { text-decoration: underline; text-decoration-color: currentColor; text-decoration-thickness: 1px; text-underline-offset: 2px; } /* whatever can be pressed is underlined, as a link is: a place above the page (pressed, it goes there), and a slash (pressed, it lists what else is there). The page itself is plain. Nothing is boxed or tinted, pointed at or not */
+.bar .address .sep { margin: 0 2px; padding: 0 3px; }
+body:not(.overview) .bar .address :is(.up, .sep) { cursor: pointer; }
+/* what else is in a folder (a slash pressed) */
+.places { position: fixed; z-index: 30; min-width: 160px; max-width: 360px; max-height: 50vh; overflow: auto; overscroll-behavior: contain; padding: 4px; background: var(--print); border-radius: 6px; box-shadow: 0 6px 24px rgba(var(--warm), 0.25), 0 0 0 0.5px rgba(var(--warm), 0.3); font: 11px/1.3 var(--mono); }
+.places button { display: block; width: 100%; padding: 4px 8px; border: 0; border-radius: 4px; background: none; color: #4a4034; font: inherit; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+.places button:hover { background: rgba(var(--warm), 0.12); }
+.places button.here { font-weight: 500; background: rgba(var(--warm), 0.07); }
+.places .remark { padding: 4px 8px; color: rgba(var(--warm), 0.6); } /* a line about the list, not a place in it (not .note: that is a note on the board) */
 /* zoomed out, a name is one line no wider than its page: the page itself, its icon standing for its site
    (a site's front page keeps the site's name; a page with no icon keeps it too, as site/…/page) */
 body.overview .bar .address { flex-shrink: 0; max-width: 100%; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 body.overview .bar .address > :is(.between, wbr) { display: none; }
-body.overview .page.has-icon .bar .address > .site { display: none; }
-body.overview .page:not(.has-icon) .bar .address > .after-skip::before { content: '…/'; }
+body.overview .page .bar .address > .after-skip::before { content: '…/'; }
 /* picked, it comes up off the board to work on, with a little give */
 .node.selected { transition: box-shadow 0.4s cubic-bezier(0.3, 1.45, 0.5, 1), opacity 0.35s var(--ease); }
 
@@ -245,31 +241,23 @@ body.overview .page:not(.has-icon) .bar .address > .after-skip::before { content
 .node:hover .grab::after { opacity: 0.65; }
 .grab:hover::after, body.busy .selected .grab::after { opacity: 1; background: var(--accent); }
 
-/* washi: holds a piece down where you put it, in its page's colour, its source typed on it (app.js sourceChip) */
+/* where a piece came from, above it: a click goes there (app.js sourceChip) */
 .chip {
   position: absolute;
-  left: 50%;
-  top: -9px;
-  z-index: 5;
-  height: 18px;
-  max-width: calc(100% - 12px);
-  padding: 0 11px;
+  left: 0;
+  bottom: 100%;
+  max-width: 100%;
+  padding: 0 0 3px;
   display: flex;
-  align-items: center;
   border: 0;
-  translate: -50% 0;
-  rotate: var(--tilt, 0deg);
-  background: color-mix(in srgb, var(--washi, #d9b877) 42%, #f7f0e1); /* washi is pale: a light tint of its page's colour, dark or light */
-  opacity: 0.92;
-  color: #4a4034;
-  font: 9.5px/1 var(--mono);
+  background: none;
+  color: rgba(var(--warm), 0.7);
+  font: 9.5px/1.2 var(--mono);
   white-space: nowrap;
-  clip-path: polygon(3% 0, 97% 0, 100% 22%, 97.5% 48%, 100% 74%, 97% 100%, 3% 100%, 0 76%, 2.5% 50%, 0 24%); /* torn ends */
   cursor: pointer;
-  transition: opacity 0.15s;
 }
 .chip span { overflow: hidden; text-overflow: ellipsis; }
-.chip:hover { opacity: 1; }
+.chip:hover { color: #2b241c; }
 
 .image { background: none; cursor: grab; }
 .image.loading::after {
@@ -359,22 +347,13 @@ body.overview .page:not(.has-icon) .bar .address > .after-skip::before { content
 #bar .heads button { border: 0; padding: 6px 11px; font-size: 12.5px; background: rgba(127, 127, 127, 0.11); cursor: pointer; }
 #bar .heads button:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); }
 
-/* the corner: a few words printed on the table, as the addresses are; no box */
-#hud { position: fixed; right: 16px; bottom: 12px; display: flex; gap: 14px; z-index: 10; }
-/* in groups, the most used nearest the corner: what you do with pages (cut, note, go), then sound, then the canvas as a whole, starting over furthest of all */
-#hud #help { font-weight: 500; }
-#hud button {
-  padding: 2px 0;
-  border: 0;
-  background: none;
-  color: rgba(var(--warm), 0.62);
-  font: 11px var(--mono);
-  font-variant-numeric: tabular-nums;
-  cursor: pointer;
-  display: grid;
-  place-items: center;
-}
-#hud button:hover { color: rgb(var(--warm)); }
+/* the tools: a few words printed on the table, as the addresses are; no box; a tool in hand underlined (index.html) */
+#tools { position: fixed; right: 16px; bottom: 12px; display: flex; align-items: baseline; gap: 12px; z-index: 10; }
+#tools .gap { width: 6px; }
+#tools button { padding: 2px 0; border: 0; background: none; color: rgba(var(--warm), 0.62); font: 11px var(--mono); cursor: pointer; }
+#tools button:hover { color: rgb(var(--warm)); }
+#tools #help { font-weight: 500; }
+body.clipping #tools [data-key="c"], body.placing-note #tools [data-key="n"], body.writing #tools [data-key="w"] { color: #2b241c; text-decoration: underline; text-decoration-thickness: 1.5px; text-underline-offset: 3px; }
 #sound.off { text-decoration: line-through; text-decoration-thickness: 1px; } /* sounds off */
 /* a tool picked up (the ✂, a note to place): lit until it is put down */
 /* placing a note: wherever is pointed at takes it, pages too (the canvas, not the page, gets the click) */
@@ -408,7 +387,7 @@ body.placing-note .node iframe { pointer-events: none; }
 
 
 /* Without the add-on: what this is, and how to add it (see needAddon in app.js) */
-body.addon #world, body.addon #hud, body.addon #bar { display: none; } /* the mat stays: the sheet lies on it */
+body.addon #world, body.addon #tools, body.addon #bar { display: none; } /* the mat stays: the sheet lies on it */
 #addon { position: fixed; inset: 0; display: grid; place-items: center; padding: 16px; overflow: auto; }
 #addon[hidden] { display: none; }
 #addon .card { width: min(calc(var(--sq) * 11), 100%); box-sizing: border-box; padding: calc(var(--sq) * 0.75); background: var(--card); box-shadow: var(--paper); font-size: 14px; line-height: 1.5; } /* a sheet lying on the mat, as a page does */
@@ -437,23 +416,12 @@ body.addon #world, body.addon #hud, body.addon #bar { display: none; } /* the ma
 #keys dd { margin: 0; color: var(--muted); }
 
 
-/* a ghost: a page pulled off its pin from the middle of a trail; the pin stays, and a scrap of its margin, its address printed on it (app.js ghosts) */
-.node.ghost { background: none; box-shadow: none; cursor: pointer; display: flex; align-items: center; }
-.ghost .pin { position: absolute; left: calc(var(--sq) * 0.4 - 8.5px); top: 50%; margin-top: -8.5px; z-index: 1; }
-.ghost .scrap {
-  height: 100%;
-  display: flex;
-  align-items: center;
-  padding: 0 12px 0 calc(var(--sq) * 0.4 + 14px);
-  background: var(--print);
-  color: rgba(var(--warm), 0.8);
-  font: 10.5px var(--mono);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  rotate: var(--tear, 0deg);
-  transform-origin: calc(var(--sq) * 0.4) 50%;
-  clip-path: polygon(0 10%, 9% 0, 18% 14%, 29% 3%, 41% 12%, 54% 0, 66% 13%, 78% 2%, 90% 11%, 100% 4%, 97% 34%, 100% 62%, 96% 100%, 84% 88%, 71% 100%, 59% 89%, 46% 99%, 33% 88%, 20% 98%, 8% 90%, 0 96%, 3% 52%);
-  filter: drop-shadow(0 0.5px 0.5px rgba(var(--warm), 0.3));
-}
-.ghost:hover .scrap { filter: drop-shadow(0 0.5px 0.5px rgba(var(--warm), 0.3)) brightness(1.03); }
+/* a slip: what is left of a page closed where the walk passed through it, its icon and address (app.js ghosts) */
+.node.ghost { background: none; box-shadow: none; cursor: pointer; display: flex; align-items: center; gap: 6px; padding-left: calc(var(--sq) * 0.4 + 8px); box-sizing: border-box; font: 10.5px var(--mono); color: rgba(var(--warm), 0.75); }
+.ghost .slip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border-bottom: 1px dashed rgba(var(--warm), 0.4); }
+.ghost:hover .slip { color: #2b241c; }
+
+/* your copy of a page: its head says so; a click shows the original, and back (app.js updateName) */
+.bar .copy { flex: none; padding: 0 5px; border: 0; border-radius: 3px; background: color-mix(in srgb, currentColor 14%, transparent); color: inherit; font: inherit; cursor: pointer; }
+.bar .copy:hover { background: color-mix(in srgb, currentColor 22%, transparent); }
+body.writing .page .body { cursor: text; }
