@@ -111,9 +111,12 @@ const TRAILHEADS = [
   'https://blogroll.org/',
   'https://en.wikipedia.org/wiki/Special:Random',
 ].map(url => [url.replace(/^https:\/\//, '').replace(/\/$/, ''), url]) // (named by their addresses)
-// A page can't open alert/confirm dialogs: one would stop the whole canvas
-// until answered (a page calling alert() as it loads froze it).
-const PAGE_SANDBOX = 'allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads allow-pointer-lock allow-presentation'
+// A page may open alert/confirm/prompt dialogs, as in a tab. Refused, each is
+// refused at once and the browser keeps a record of it: a page that asks
+// until it is answered (a flight code, "are you sure?") then asks without
+// end, and the records fill the browser's memory until the machine stops.
+// So every frame of the canvas that runs scripts allows them (allow-modals).
+const PAGE_SANDBOX = 'allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads allow-pointer-lock allow-presentation allow-modals'
 const ALLOW = 'autoplay *; fullscreen *; clipboard-write *; encrypted-media *; picture-in-picture *' // (* : for wherever the page goes, not only the address it was opened at: a page that moves to https, or to another site, keeps them)
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches
 
@@ -2111,7 +2114,7 @@ function mountClip(node, view) {
   // A world of its own (no allow-same-origin): whatever a clip holds can't
   // reach the canvas, only send it messages.
   // Its fonts still load: the add-on lets any origin read font files (see RULES).
-  const f = frame('allow-scripts allow-popups allow-popups-to-escape-sandbox allow-presentation')
+  const f = frame('allow-scripts allow-popups allow-popups-to-escape-sandbox allow-presentation allow-modals')
   if (node.html) f.srcdoc = clipDocument(node)
   view.el.append(f, sourceChip(node), grabHandle())
   view.frame = f
@@ -2119,7 +2122,7 @@ function mountClip(node, view) {
 // An embedded player or widget (YouTube, Bandcamp, ...) clipped from a page.
 function mountEmbed(node, view) {
   // only a real web address: a javascript: one would run as the canvas
-  const f = frame('allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-presentation allow-forms', webOnly(node.src))
+  const f = frame('allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-presentation allow-modals allow-forms', webOnly(node.src))
   view.el.append(f, sourceChip(node), grabHandle())
   view.frame = f
 }
