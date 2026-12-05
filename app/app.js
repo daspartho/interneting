@@ -109,6 +109,7 @@ const TRAILHEADS = [
   'https://syllabusproject.org/syllabus-for-taking-an-internet-walk/',
   'https://liiibrary.space/',
   'https://blogroll.org/',
+  'https://internetphonebook.net/dial/',
   'https://en.wikipedia.org/wiki/Special:Random',
 ].map(url => [url.replace(/^https:\/\//, '').replace(/\/$/, ''), url]) // (named by their addresses)
 // A page may open alert/confirm/prompt dialogs, as in a tab. Refused, each is
